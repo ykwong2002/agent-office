@@ -17,7 +17,8 @@ A pixel office for [Orca](https://github.com/stablyai/orca). Each coding agent o
 ## What it shows
 
 - **Working**: sits at a desk with a typing bubble and a green light on the laptop.
-- **Needs you**: a yellow "!" bubble, and the office border pulses orange. An optional chime can play.
+- **Needs you**: a yellow "!" bubble, and the office border pulses orange. It turns red after five minutes. An optional chime can play. Click the "need you" count to jump to the one that has waited longest.
+- **Alerts with the office closed** (VS Code): a status bar counter, and an optional notification.
 - **Idle**: goes to the break room. After 10 minutes it falls asleep.
 - **Working together**: an agent that handed a task to another agent sits beside it on a coloured rug, with a note travelling between the two desks. The coordinator stays at its desk and reads "Waiting on #2" while its worker is busy.
 - **Model**: shirt colour and a small chest mark for each agent type (orange Claude, green Trae, blue Codex, purple Gemini and so on).

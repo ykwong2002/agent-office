@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0 (30 Dec 2026)
+
+- VS Code: a status bar counter ("2 need you", or how many are working) that works with the office closed.
+- VS Code: an optional notification when an agent starts needing you (`agentOffice.notify`).
+- "Go to the next agent that needs you": click the "need you" count, or run the VS Code command. It picks the one that has waited longest.
+- An agent that has needed you for more than five minutes turns red in the office and in the list.
+- The top strip fits a narrow side bar.
+
 ## 0.3.0 (30 Dec 2026)
 
 - Every agent type has its own shirt colour and chest mark (Claude, Trae, Codex, Gemini, Cursor, Copilot and more; others get the first letter of their name).
