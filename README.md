@@ -73,8 +73,15 @@ It makes no network requests, reads no files, and never types into a terminal.
 ```sh
 orca plugin validate .
 orca plugin dev watch .
+
+node --test tests/*.test.js   # unit tests
+./tests/render.sh             # draws every demo scene into tests/out/
 ```
 
-Open `panel/index.html` in a browser to see it on demo data (`#still-all` for a still picture of all projects, `#many14` to add 14 agents).
+Open `panel/index.html` in a browser to see it on demo data. Add scene flags after `#`, joined by `-`: `still`, `all`, `needs`, `team3`, `many14`.
 
-All art is drawn in code in `panel/index.html`.
+All art is drawn in code in `panel/index.html`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the layout and commit rules.
+
+## Licence
+
+MIT.
