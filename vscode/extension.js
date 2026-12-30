@@ -1,0 +1,302 @@
+// Agent Office for VS Code.
+//
+// VS Code has no agent-status feed, so this reads the session files that the agents write on
+// this computer and works out each session's state from the last few entries:
+//   Claude Code:  ~/.claude/projects/<project>/<session>.jsonl
+//   TRAE CLI:     ~/.trae/cli/sessions/<yyyy>/<mm>/<dd>/rollout-*.jsonl
+// It only reads the head and tail of files that changed recently. It writes nothing and makes
+// no network requests.
+
+const vscode = require('vscode')
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
+
+const CLAUDE_DIR = path.join(os.homedir(), '.claude', 'projects')
+const TRAE_DIR = path.join(os.homedir(), '.trae', 'cli', 'sessions')
+const CHUNK = 96 * 1024
+const POLL_MS = 3000
+// A tool call that has been pending this long, for a tool that normally returns at once, is
+// most likely sitting on a permission prompt.
+const PROMPT_AFTER_MS = 25 * 1000
+const STALE_MS = 30 * 60 * 1000
+const SLOW_TOOLS = new Set(['Bash', 'Agent', 'Task', 'Workflow', 'WebFetch', 'WebSearch'])
+const ASK_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode'])
+
+const cache = new Map() // file -> { mtimeMs, row }
+
+function readChunk(file, size, fromEnd) {
+  const fd = fs.openSync(file, 'r')
+  try {
+    const len = Math.min(CHUNK, size)
+    const buf = Buffer.alloc(len)
+    fs.readSync(fd, buf, 0, len, fromEnd ? size - len : 0)
+    return buf.toString('utf8')
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+function parseLines(text) {
+  const out = []
+  for (const line of text.split('\n')) {
+    if (!line || line[0] !== '{') continue
+    try {
+      out.push(JSON.parse(line))
+    } catch (error) {
+      // a line cut in half by the chunk boundary
+    }
+  }
+  return out
+}
+function ms(value) {
+  const t = Date.parse(value)
+  return Number.isFinite(t) ? t : null
+}
+
+// A session can `cd` into a sub-folder, so its project is the folder the session file is filed
+// under: the nearest parent of its working folder whose encoded path matches that folder's name.
+function projectRoot(cwd, file) {
+  const dirName = path.basename(path.dirname(file))
+  let p = cwd
+  while (p && p !== path.dirname(p)) {
+    if (p.replace(/[^a-zA-Z0-9]/g, '-') === dirName) return p
+    p = path.dirname(p)
+  }
+  return cwd
+}
+
+function claudeRow(file, stat) {
+  const id = path.basename(file, '.jsonl')
+  const tail = parseLines(readChunk(file, stat.size, true))
+  let title = null
+  let last = null
+  let cwd = null
+  for (let i = tail.length - 1; i >= 0; i--) {
+    const d = tail[i]
+    if (!title && d.type === 'ai-title' && d.aiTitle) title = d.aiTitle
+    if (!title && d.type === 'custom-title' && d.customTitle) title = d.customTitle
+    if (!cwd && d.cwd) cwd = d.cwd
+    if (!last && (d.type === 'assistant' || d.type === 'user') && !d.isSidechain) last = d
+    if (title && last && cwd) break
+  }
+  if (!last) return null
+  if (!title) {
+    const prev = cache.get(file)
+    title = prev && prev.row && prev.row.named ? prev.row.title : null
+  }
+  if (!title) {
+    for (const d of parseLines(readChunk(file, stat.size, false))) {
+      if (d.type === 'ai-title' && d.aiTitle) title = d.aiTitle
+      if (!cwd && d.cwd) cwd = d.cwd
+    }
+  }
+
+  const now = Date.now()
+  const at = ms(last.timestamp) || stat.mtimeMs
+  const quiet = now - stat.mtimeMs
+  const message = last.message || {}
+  let state = 'done'
+  let waitingOnTrae = false
+  if (last.type === 'user') {
+    // a prompt or a tool result was just handed to the model
+    state = quiet < STALE_MS ? 'working' : 'done'
+  } else if (message.stop_reason === 'tool_use') {
+    const calls = (Array.isArray(message.content) ? message.content : []).filter((c) => c.type === 'tool_use')
+    const names = calls.map((c) => c.name)
+    waitingOnTrae = calls.some((c) => c.name === 'Bash' && c.input && /\btrae(cli|x)\b/.test(String(c.input.command || '')))
+    if (names.some((n) => ASK_TOOLS.has(n))) state = 'waiting'
+    else if (names.some((n) => SLOW_TOOLS.has(n))) state = quiet < 2 * STALE_MS ? 'working' : 'done'
+    else state = quiet > PROMPT_AFTER_MS ? (quiet < STALE_MS ? 'blocked' : 'done') : 'working'
+  } else if (message.stop_reason === 'end_turn' || message.stop_reason === 'stop_sequence') {
+    state = 'done'
+  } else {
+    // still streaming, or cut off
+    state = quiet < 2 * 60 * 1000 ? 'working' : 'done'
+  }
+  return {
+    terminalId: 'claude:' + id,
+    sessionId: id,
+    agent: 'claude',
+    title: title || 'Claude session ' + id.slice(0, 8),
+    named: !!title,
+    state,
+    stateStartedAt: at,
+    cwd: cwd ? projectRoot(cwd, file) : null,
+    waitingOnTrae,
+  }
+}
+
+function traeRow(file, stat) {
+  const head = parseLines(readChunk(file, stat.size, false))
+  const meta = head.find((d) => d.type === 'session_meta')
+  if (!meta || !meta.payload) return null
+  const id = meta.payload.id || path.basename(file, '.jsonl')
+  let title = null
+  for (const d of head) {
+    const p = d.payload
+    if (d.type !== 'response_item' || !p || p.type !== 'message' || p.role !== 'user') continue
+    for (const c of Array.isArray(p.content) ? p.content : []) {
+      const text = typeof c.text === 'string' ? c.text.trim() : ''
+      if (text && text[0] !== '<' && text[0] !== '#') {
+        title = text.split('\n')[0].slice(0, 80)
+        break
+      }
+    }
+    if (title) break
+  }
+  const tail = parseLines(readChunk(file, stat.size, true))
+  let state = 'done'
+  let at = stat.mtimeMs
+  for (let i = tail.length - 1; i >= 0; i--) {
+    const d = tail[i]
+    const kind = d.type === 'event_msg' && d.payload ? d.payload.type : null
+    if (kind === 'task_complete' || kind === 'turn_aborted') {
+      state = 'done'
+      at = ms(d.timestamp) || at
+      break
+    }
+    if (kind === 'task_started') {
+      state = Date.now() - stat.mtimeMs < 2 * STALE_MS ? 'working' : 'done'
+      at = ms(d.timestamp) || at
+      break
+    }
+  }
+  return {
+    terminalId: 'trae:' + id,
+    sessionId: id,
+    agent: 'trae',
+    title: title || 'Trae session ' + String(id).slice(0, 8),
+    named: !!title,
+    state,
+    stateStartedAt: at,
+    cwd: meta.payload.cwd || null,
+    startedAt: ms(meta.payload.timestamp) || stat.birthtimeMs,
+  }
+}
+
+function recentFiles(dir, since, depth, out) {
+  let entries = []
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true })
+  } catch (error) {
+    return out
+  }
+  for (const e of entries) {
+    const full = path.join(dir, e.name)
+    if (e.isDirectory()) {
+      if (depth > 0 && !e.name.endsWith('.artifacts') && e.name !== 'subagents') recentFiles(full, since, depth - 1, out)
+    } else if (e.name.endsWith('.jsonl')) {
+      try {
+        const stat = fs.statSync(full)
+        if (stat.mtimeMs >= since && stat.size > 0) out.push({ file: full, stat })
+      } catch (error) {
+        // gone between the listing and the stat
+      }
+    }
+  }
+  return out
+}
+
+function scan() {
+  const hours = vscode.workspace.getConfiguration('agentOffice').get('recentHours', 2)
+  const since = Date.now() - hours * 3600 * 1000
+  const rows = []
+  const sources = [
+    [CLAUDE_DIR, 1, claudeRow],
+    [TRAE_DIR, 3, traeRow],
+  ]
+  for (const [dir, depth, make] of sources) {
+    for (const { file, stat } of recentFiles(dir, since, depth, [])) {
+      const hit = cache.get(file)
+      // states also depend on how long the file has been quiet, so a cached row only lasts a while
+      if (hit && hit.mtimeMs === stat.mtimeMs && Date.now() - hit.readAt < 10000) {
+        if (hit.row) rows.push(hit.row)
+        continue
+      }
+      let row = null
+      try {
+        row = make(file, stat)
+      } catch (error) {
+        row = null
+      }
+      cache.set(file, { mtimeMs: stat.mtimeMs, readAt: Date.now(), row })
+      if (row) rows.push(row)
+    }
+  }
+  // Idle sessions are only worth a seat in the break room for a while: a Claude session for the
+  // whole window, a finished one-shot TRAE run for 15 minutes.
+  const now = Date.now()
+  const shown = rows.filter((r) => r.state !== 'done' || now - r.stateStartedAt < (r.agent === 'trae' ? 15 * 60 * 1000 : hours * 3600 * 1000))
+  rows.length = 0
+  rows.push(...shown)
+  for (const r of rows) {
+    r.ws = r.cwd || ''
+    r.project = r.cwd ? path.basename(r.cwd) : 'Unknown'
+    r.wsName = r.project
+    r.task = null
+    r.bossKey = null
+  }
+  // A Claude session that is waiting on a `traecli` command is working with the TRAE session
+  // that is running in the same folder.
+  for (const boss of rows.filter((r) => r.waitingOnTrae)) {
+    const workers = rows.filter((r) => r.agent === 'trae' && r.ws === boss.ws && r.state === 'working')
+    workers.sort((a, b) => Math.abs(a.startedAt - boss.stateStartedAt) - Math.abs(b.startedAt - boss.stateStartedAt))
+    if (workers[0] && !workers[0].bossKey) {
+      workers[0].task = { title: workers[0].title }
+      workers[0].bossKey = 't:' + boss.terminalId
+    }
+  }
+  const folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0]
+  return { type: 'snapshot', rows, focusProject: folder ? path.basename(folder.uri.fsPath) : null }
+}
+
+function nonce() {
+  let s = ''
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+  for (let i = 0; i < 32; i++) s += chars[Math.floor(Math.random() * chars.length)]
+  return s
+}
+
+class OfficeView {
+  constructor(context) {
+    this.context = context
+    this.timer = null
+  }
+  resolveWebviewView(view) {
+    view.webview.options = { enableScripts: true, localResourceRoots: [] }
+    const n = nonce()
+    const file = path.join(this.context.extensionPath, 'media', 'index.html')
+    const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${n}';" />`
+    view.webview.html = fs
+      .readFileSync(file, 'utf8')
+      .replace('<meta charset="utf-8" />', '<meta charset="utf-8" />\n    ' + csp)
+      .replace('<script>', `<script nonce="${n}">`)
+    const push = () => {
+      if (!view.visible) return
+      try {
+        view.webview.postMessage(scan())
+      } catch (error) {
+        // try again on the next tick
+      }
+    }
+    view.webview.onDidReceiveMessage((m) => {
+      if (m && m.type === 'ready') push()
+    })
+    view.onDidChangeVisibility(push)
+    this.timer = setInterval(push, POLL_MS)
+    view.onDidDispose(() => clearInterval(this.timer))
+    push()
+  }
+}
+
+function activate(context) {
+  context.subscriptions.push(
+    vscode.window.registerWebviewViewProvider('agentOffice.view', new OfficeView(context), {
+      webviewOptions: { retainContextWhenHidden: true },
+    }),
+    vscode.commands.registerCommand('agentOffice.show', () => vscode.commands.executeCommand('agentOffice.view.focus'))
+  )
+}
+function deactivate() {}
+
+module.exports = { activate, deactivate, scan }

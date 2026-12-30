@@ -82,6 +82,7 @@
       }
       #stage {
         position: relative;
+        overflow: hidden;
         border: 2px solid transparent;
         border-radius: 6px;
       }
@@ -225,6 +226,8 @@
       // and listens to agent.status.changed and workspace.changed. No network, no storage.
 
       var HAS_ORCA = typeof orca !== 'undefined' && orca && orca.host
+      // inside the VS Code extension the data arrives as messages from the extension
+      var VSC = !HAS_ORCA && typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : null
       var canvas = document.getElementById('office')
       var ctx = canvas.getContext('2d')
       var listEl = document.getElementById('list')
@@ -415,6 +418,7 @@
           a.sessionId = r.sessionId || a.sessionId || null
           // Orca gives no title for some sessions: fall back to the terminal's name, then the session id
           a.project = r.project || ''
+          if (r.bossKey) a.bossKey = r.bossKey
           a.ws = r.ws || focusedWorkspaceId || ''
           a.wsName = r.wsName || workspaceName || ''
           var hist = a.sessionId ? sessionInfo[a.sessionId] : null
@@ -1236,7 +1240,9 @@
           var cy = seated ? deskPos(a.desk).y + 22 : a.y + 31
           if (el.textContent !== a.title) el.textContent = a.title
           el.style.display = atTarget(a) ? 'block' : 'none'
-          el.style.left = (cx / W) * 100 + '%'
+          // break-room tags are narrower and kept inside the picture
+          el.style.maxWidth = seated ? '44%' : '26%'
+          el.style.left = Math.max(seated ? 22 : 13, Math.min(seated ? 78 : 87, (cx / W) * 100)) + '%'
           el.style.top = (cy / H) * 100 + '%'
           el.style.borderBottom = '2px solid ' + shirtOf(a)
         })
@@ -1502,6 +1508,25 @@
           noteEl.textContent = 'Live updates are not available: ' + (error && error.message ? error.message : String(error))
         }
         void refresh()
+      } else if (VSC) {
+        window.addEventListener('message', function (e) {
+          var m = e.data
+          if (!m || m.type !== 'snapshot') return
+          lastRows = m.rows || []
+          if (m.focusProject) focusedProject = m.focusProject
+          // a folder with no sessions of its own: show everything instead of an empty room
+          if (
+            scope === 'current' &&
+            focusedProject &&
+            !lastRows.some(function (r) {
+              return r.project === focusedProject
+            })
+          )
+            focusedProject = null
+          applyScope()
+          noteEl.textContent = agents.length ? '' : 'No recent agent sessions found.'
+        })
+        VSC.postMessage({ type: 'ready' })
       } else {
         demo()
       }

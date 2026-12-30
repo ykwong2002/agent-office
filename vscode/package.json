@@ -1,0 +1,30 @@
+{
+  "name": "agent-office",
+  "displayName": "Agent Office",
+  "description": "A pixel office of your coding agents: who is working, who needs you, who is on a break.",
+  "version": "0.1.0",
+  "publisher": "ykwong2002",
+  "license": "UNLICENSED",
+  "repository": { "type": "git", "url": "https://github.com/ykwong2002/agent-office" },
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Other"],
+  "main": "./extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "views": {
+      "explorer": [{ "type": "webview", "id": "agentOffice.view", "name": "Agent Office" }]
+    },
+    "commands": [{ "command": "agentOffice.show", "title": "Agent Office: Show" }],
+    "configuration": {
+      "title": "Agent Office",
+      "properties": {
+        "agentOffice.recentHours": {
+          "type": "number",
+          "default": 2,
+          "minimum": 0.25,
+          "description": "Show sessions that changed in the last this many hours."
+        }
+      }
+    }
+  }
+}

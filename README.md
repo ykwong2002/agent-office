@@ -24,7 +24,24 @@ orca plugin install <this repository's URL>
 
 Orca lists the access below and asks you to approve it.
 
-## Access it asks for
+## VS Code
+
+The same office also runs in VS Code, as a view in the Explorer side bar (drag it anywhere).
+
+```sh
+cd vscode && ./build.sh
+code --install-extension agent-office.vsix
+```
+
+VS Code has no agent-status feed, so the extension reads the session files on this computer: Claude Code (`~/.claude/projects`) and TRAE CLI (`~/.trae/cli/sessions`). It reads the head and tail of files that changed in the last two hours (setting `agentOffice.recentHours`), writes nothing and makes no network requests.
+
+States are worked out from the last entries of each file, so they are less exact than in Orca:
+
+- "Needs you" is certain when the agent asked a question. A permission prompt is a guess: a quick tool call that has been pending for more than 25 seconds.
+- A Claude session waiting on a `traecli` command is paired with the TRAE session running in the same folder.
+- Clicking a character does nothing in VS Code.
+
+## Access it asks for (Orca)
 
 | Access | Why |
 |---|---|
