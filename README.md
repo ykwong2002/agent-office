@@ -20,7 +20,10 @@ A pixel office for [Orca](https://github.com/stablyai/orca). Each coding agent o
 - **Needs you**: a yellow "!" bubble, and the office border pulses orange. An optional chime can play.
 - **Idle**: goes to the break room. After 10 minutes it falls asleep.
 - **Working together**: an agent that handed a task to another agent sits beside it on a coloured rug, with a note travelling between the two desks. The coordinator stays at its desk and reads "Waiting on #2" while its worker is busy.
-- **Model**: shirt colour and a small chest mark (orange Claude, green Trae, blue Codex).
+- **Model**: shirt colour and a small chest mark for each agent type (orange Claude, green Trae, blue Codex, purple Gemini and so on).
+- **Sub-agents** (VS Code): Claude's running sub-agents stand beside its desk as small helpers.
+- **Gone home**: an agent idle for more than four hours leaves the office and stays in the list.
+- **Any width**: more desks per row and more armchairs when the panel is wide; a full break room gets longer.
 - **Session**: a name tag under each agent. Hover for session, model, workspace, state, message and token counts. Click to jump to that session.
 - **Projects**: the office shows the project you are looking at. "All projects" shows every project in its own block of desks.
 
@@ -43,12 +46,13 @@ cd vscode && ./build.sh
 code --install-extension agent-office.vsix
 ```
 
-VS Code has no agent-status feed, so the extension reads the session files on this computer: Claude Code (`~/.claude/projects`) and TRAE CLI (`~/.trae/cli/sessions`). It reads the head and tail of files that changed in the last two hours (setting `agentOffice.recentHours`), writes nothing and makes no network requests.
+VS Code has no agent-status feed, so the extension reads the session files on this computer: Claude Code (`~/.claude/projects`), TRAE CLI (`~/.trae/cli/sessions`) and Codex CLI (`~/.codex/sessions`). It reads the head and tail of files that changed in the last two hours (setting `agentOffice.recentHours`), writes nothing and makes no network requests.
 
 States are worked out from the last entries of each file, so they are less exact than in Orca:
 
 - "Needs you" is certain when the agent asked a question. A permission prompt is a guess: a quick tool call that has been pending for more than 25 seconds.
-- A Claude session waiting on a `traecli` command is paired with the TRAE session running in the same folder.
+- A Claude session waiting on a `traecli` or `codex exec` command is paired with that agent's session running in the same folder.
+- Settings (`agentOffice.*`): which agents to read, the hours window, chime, sleep and go-home times.
 - Clicking a character does nothing in VS Code.
 
 ## Access it asks for (Orca)

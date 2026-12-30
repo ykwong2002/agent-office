@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 (30 Dec 2026)
+
+- Every agent type has its own shirt colour and chest mark (Claude, Trae, Codex, Gemini, Cursor, Copilot and more; others get the first letter of their name).
+- VS Code: reads Codex CLI sessions, pairs a Claude session with the Codex or TRAE run it is waiting on, and shows Claude's running sub-agents as small helpers beside the desk.
+- VS Code settings: which agents to read, chime, when idle agents fall asleep and when they go home.
+- The office adapts to its width: three or four desks per row and more armchairs when the panel is wide.
+- A full break room gets longer instead of stacking people.
+- An agent idle for more than four hours goes home: it leaves the office and stays in the list.
+- A view button switches between office, list, or both.
+
 ## 0.2.0 (30 Dec 2026)
 
 - Tests: 19 unit tests for the office logic and the VS Code session reader, and a picture test that renders six demo scenes.
