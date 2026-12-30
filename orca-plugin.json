@@ -1,0 +1,37 @@
+{
+  "manifestVersion": 2,
+  "id": "agent-office",
+  "name": "Agent Office",
+  "version": "0.1.0",
+  "description": "A pixel office in the sidebar: each agent is a worker at a desk, on a break, or asking for you.",
+  "engines": {
+    "orca": ">=1.4.259"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "contributes": {
+    "panels": [
+      {
+        "id": "agent-office",
+        "title": "Agent Office",
+        "icon": "puzzle",
+        "entry": "panel/index.html"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "history:read"
+    },
+    {
+      "kind": "workspace:write"
+    }
+  ],
+  "main": "worker.mjs"
+}

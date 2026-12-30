@@ -1,0 +1,1520 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font: 12px var(--orca-font-sans, system-ui, sans-serif);
+        color: var(--orca-foreground, #ddd);
+        background: var(--orca-background, #1b1b1f);
+      }
+      #wrap {
+        position: relative;
+        padding: 8px;
+      }
+      canvas {
+        display: block;
+        width: 100%;
+        image-rendering: pixelated;
+        image-rendering: crisp-edges;
+        border-radius: 4px;
+      }
+      #bar {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        margin: 0 2px 6px;
+        font-size: 11px;
+      }
+      #bar b {
+        font-weight: 600;
+      }
+      #bar .dot {
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        margin-right: 4px;
+      }
+      #bar .grow {
+        flex: 1 1 auto;
+      }
+      #sound {
+        font: inherit;
+        font-size: 10px;
+        color: inherit;
+        background: transparent;
+        border: 1px solid rgba(128, 128, 128, 0.5);
+        border-radius: 3px;
+        padding: 1px 6px;
+        cursor: pointer;
+      }
+      #scope {
+        display: flex;
+        gap: 6px;
+        margin: 0 2px 6px;
+      }
+      #scope button {
+        font: inherit;
+        font-size: 11px;
+        color: inherit;
+        background: transparent;
+        border: 1px solid rgba(128, 128, 128, 0.5);
+        border-radius: 10px;
+        padding: 1px 9px;
+        cursor: pointer;
+        max-width: 60%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      #scope button.on {
+        background: rgba(128, 128, 128, 0.28);
+        font-weight: 600;
+      }
+      #scope .warn {
+        color: #f5a524;
+      }
+      #stage {
+        position: relative;
+        border: 2px solid transparent;
+        border-radius: 6px;
+      }
+      #stage.alert {
+        animation: pulse 1.2s ease-in-out infinite;
+      }
+      @keyframes pulse {
+        0%,
+        100% {
+          border-color: #f5a524;
+        }
+        50% {
+          border-color: rgba(245, 165, 36, 0.15);
+        }
+      }
+      .sign {
+        position: absolute;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        padding: 2px 8px;
+        border: 2px solid #2a1d1a;
+        border-radius: 3px;
+        background: #fff7d6;
+        color: #2a1d1a;
+        font: 700 10px ui-monospace, Menlo, monospace;
+        letter-spacing: 1px;
+        white-space: nowrap;
+        pointer-events: none;
+      }
+      .tag {
+        position: absolute;
+        transform: translate(-50%, 0);
+        max-width: 44%;
+        padding: 0 3px;
+        border-radius: 2px;
+        background: rgba(20, 26, 43, 0.82);
+        color: #fff;
+        font-size: 9px;
+        line-height: 12px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        pointer-events: none;
+      }
+      #tip {
+        position: absolute;
+        display: none;
+        max-width: 80%;
+        padding: 4px 6px;
+        border-radius: 4px;
+        background: rgba(10, 10, 14, 0.92);
+        color: #fff;
+        font-size: 11px;
+        line-height: 1.35;
+        white-space: pre-line;
+        pointer-events: none;
+        z-index: 2;
+      }
+      #note {
+        margin: 6px 2px 0;
+        opacity: 0.7;
+        font-size: 11px;
+      }
+      ul {
+        list-style: none;
+        margin: 8px 0 0;
+        padding: 0;
+      }
+      li {
+        display: flex;
+        gap: 6px;
+        align-items: baseline;
+        padding: 3px 2px;
+        border-radius: 4px;
+      }
+      li.hot {
+        background: rgba(128, 128, 128, 0.18);
+      }
+      .num {
+        flex: 0 0 auto;
+        min-width: 16px;
+        height: 16px;
+        line-height: 16px;
+        text-align: center;
+        border-radius: 3px;
+        color: #fff;
+        font-weight: 600;
+        font-size: 10px;
+      }
+      .name {
+        flex: 1 1 auto;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .sub {
+        display: block;
+        opacity: 0.65;
+        font-size: 10px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .state {
+        flex: 0 0 auto;
+        font-size: 10px;
+        opacity: 0.85;
+        white-space: nowrap;
+      }
+      .state.working {
+        color: #4cc38a;
+      }
+      .state.needs {
+        color: #f5a524;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="wrap">
+      <div id="bar">
+        <span><span class="dot" style="background:#f5a524"></span><b id="nNeeds">0</b> need you</span>
+        <span><span class="dot" style="background:#4cc38a"></span><b id="nWork">0</b> working</span>
+        <span><span class="dot" style="background:#8a93a6"></span><b id="nBreak">0</b> on break</span>
+        <span class="grow"></span>
+        <button id="sound" title="Play a short chime when an agent starts needing you">Chime: off</button>
+      </div>
+      <div id="scope"></div>
+      <div id="stage">
+        <canvas id="office" width="176" height="200"></canvas>
+        <div id="signs"></div>
+        <div class="sign" id="signBreak">Break room</div>
+        <div id="tags"></div>
+      </div>
+      <div id="tip"></div>
+      <div id="note"></div>
+      <ul id="list"></ul>
+    </div>
+    <script>
+      'use strict'
+      // Agent Office: a read-only view. It only calls workspace.readContext and agents.list,
+      // and listens to agent.status.changed and workspace.changed. No network, no storage.
+
+      var HAS_ORCA = typeof orca !== 'undefined' && orca && orca.host
+      var canvas = document.getElementById('office')
+      var ctx = canvas.getContext('2d')
+      var listEl = document.getElementById('list')
+      var noteEl = document.getElementById('note')
+      var tipEl = document.getElementById('tip')
+      var signsEl = document.getElementById('signs')
+      var scopeEl = document.getElementById('scope')
+      var scope = 'current' // 'current' = only the project you are looking at, 'all' = every project
+      var focusedProject = null
+      var lastRows = []
+      var groups = [] // { name, row0 }: one block of desks per project
+      var scopeKey = ''
+      var signBreak = document.getElementById('signBreak')
+      var tagsEl = document.getElementById('tags')
+      var tagEls = {}
+      var links = [] // { boss, workers: [] }: who handed a task to whom
+
+      var W = 176
+      var COLS = 2
+      var WALL_H = 30
+      var REMOTE_TTL_MS = 2 * 60 * 60 * 1000
+
+      var agents = [] // { key, terminalId, paneKey, title, kind, state, since, task, remote, x, y, desk, spot, seen }
+      var focusedWorkspaceId = null
+      var tick = 0
+      var hoverKey = null
+      var booted = false
+      var workspaceName = ''
+      var termTitles = {}
+      var sessionInfo = {}
+      var viaWorker = false
+
+      // ---------- data ----------
+
+      function find(pred) {
+        for (var i = 0; i < agents.length; i++) if (pred(agents[i])) return agents[i]
+        return null
+      }
+
+      function freeDesk() {
+        var used = {}
+        agents.forEach(function (a) {
+          used[a.desk] = true
+        })
+        var d = 0
+        while (used[d]) d++
+        return d
+      }
+
+      function addAgent(fields) {
+        var a = {
+          key: fields.key,
+          terminalId: fields.terminalId || null,
+          paneKey: fields.paneKey || null,
+          title: fields.title || 'Agent',
+          kind: fields.kind || null,
+          state: fields.state || 'done',
+          since: fields.since || Date.now(),
+          task: fields.task || null,
+          remote: !!fields.remote,
+          desk: freeDesk(),
+          spot: -1,
+          x: 0,
+          y: 0,
+          seen: Date.now(),
+        }
+        var door = doorPos()
+        a.x = door.x
+        a.y = door.y
+        agents.push(a)
+        return a
+      }
+
+      // Orca tells a panel that an agent was handed a task, but not by whom. The coordinator is
+      // inferred: an agent of this workspace with no task of its own, preferring one that is still
+      // active, then a different model, then the one whose state changed closest in time.
+      function pickBoss(w, bosses) {
+        if (w.bossKey) {
+          var kept = bosses.filter(function (b) {
+            return b.key === w.bossKey
+          })[0]
+          if (kept) return kept
+        }
+        if (!bosses.length) return null
+        var pool = bosses.filter(function (b) {
+          return b.state !== 'done' || Date.now() - b.since < 30 * 60 * 1000
+        })
+        if (!pool.length) pool = bosses
+        var other = pool.filter(function (b) {
+          return kindOf(b) !== kindOf(w)
+        })
+        if (other.length) pool = other
+        pool = pool.slice().sort(function (p, q) {
+          return Math.abs(p.since - w.since) - Math.abs(q.since - w.since)
+        })
+        w.bossKey = pool[0].key
+        return pool[0]
+      }
+      function assignDesks() {
+        var local = agents.filter(function (a) {
+          return !a.remote
+        })
+        var allBosses = local.filter(function (a) {
+          return !a.task
+        })
+        links = []
+        local.forEach(function (w) {
+          if (!w.task) return
+          var boss = pickBoss(
+            w,
+            allBosses.filter(function (b) {
+              return b.ws === w.ws
+            })
+          )
+          if (!boss) return
+          var t = links.filter(function (l) {
+            return l.boss === boss
+          })[0]
+          if (!t) {
+            t = { boss: boss, workers: [] }
+            links.push(t)
+          }
+          t.workers.push(w)
+        })
+        // Each project gets its own block of desks. Inside it, a team sits together and keeps its
+        // own row(s); everyone else fills the desks after.
+        var d = 0
+        var placed = {}
+        var names = []
+        agents.forEach(function (a) {
+          if (names.indexOf(a.project || '') < 0) names.push(a.project || '')
+        })
+        names.sort(function (p, q) {
+          return (q === focusedProject) - (p === focusedProject) || p.localeCompare(q)
+        })
+        groups = []
+        function pad() {
+          if (d % COLS) d += COLS - (d % COLS)
+        }
+        names.forEach(function (name) {
+          pad()
+          groups.push({ name: name, row0: d / COLS })
+          links.forEach(function (t) {
+            if ((t.boss.project || '') !== name) return
+            pad()
+            t.row0 = d / COLS
+            ;[t.boss].concat(t.workers).forEach(function (m) {
+              m.desk = d++
+              placed[m.key] = true
+            })
+            pad()
+            t.rowsN = d / COLS - t.row0
+          })
+          agents.forEach(function (a) {
+            if ((a.project || '') === name && !placed[a.key]) {
+              a.desk = d++
+              placed[a.key] = true
+            }
+          })
+        })
+      }
+      function linkOf(a) {
+        for (var i = 0; i < links.length; i++) {
+          if (links[i].boss === a || links[i].workers.indexOf(a) >= 0) return links[i]
+        }
+        return null
+      }
+      // a coordinator whose worker is still busy stays at its desk: it is waiting on that worker
+      function busyWorkers(a) {
+        var l = linkOf(a)
+        if (!l || l.boss !== a) return []
+        return l.workers.filter(function (w) {
+          return w.state !== 'done'
+        })
+      }
+
+      function applyList(rows) {
+        var keep = {}
+        rows.forEach(function (r, i) {
+          var key = r.terminalId ? 't:' + r.terminalId : r.sessionId ? 's:' + r.sessionId : 'i:' + (r.ws || '') + ':' + i
+          keep[key] = true
+          var a = find(function (x) {
+            return x.key === key
+          })
+          if (!a) a = addAgent({ key: key, terminalId: r.terminalId })
+          a.remote = false
+          a.kind = r.agent || a.kind
+          a.sessionId = r.sessionId || a.sessionId || null
+          // Orca gives no title for some sessions: fall back to the terminal's name, then the session id
+          a.project = r.project || ''
+          a.ws = r.ws || focusedWorkspaceId || ''
+          a.wsName = r.wsName || workspaceName || ''
+          var hist = a.sessionId ? sessionInfo[a.sessionId] : null
+          a.messages = hist ? hist.messages : null
+          a.tokens = hist ? hist.tokens : null
+          a.title =
+            r.title ||
+            (hist && hist.title) ||
+            (r.termTitle || termTitles[r.terminalId]) ||
+            (a.sessionId ? modelName(a) + ' session ' + String(a.sessionId).slice(0, 8) : modelName(a) + ' session ' + (i + 1))
+          a.state = r.state
+          a.since = r.stateStartedAt || a.since
+          a.task = r.task && r.task.title ? r.task.title : null
+          a.seen = Date.now()
+        })
+        // Agents of the focused workspace that are no longer listed have left the office.
+        agents = agents.filter(function (a) {
+          return a.remote || keep[a.key]
+        })
+        // An agent seen first through an event may now be listed with its terminal: drop the copy.
+        agents = agents.filter(function (a) {
+          return !(a.remote && a.terminalId && keep['t:' + a.terminalId])
+        })
+        assignDesks()
+        setTimeout(draw, 0)
+        if (!booted) {
+          // on first load everyone is already in place; later arrivals walk in from the door
+          booted = true
+          agents.forEach(function (a) {
+            var t = targetOf(a)
+            a.x = t.x
+            a.y = t.y
+            a.pathFor = t.x + ',' + t.y
+            a.path = []
+          })
+        }
+        renderList()
+      }
+
+      var refreshTimer = null
+      function scheduleRefresh() {
+        if (refreshTimer) return
+        refreshTimer = setTimeout(function () {
+          refreshTimer = null
+          void refresh()
+        }, 150)
+      }
+
+      function applyScope() {
+        var rows = lastRows
+        if (scope === 'current' && focusedProject) {
+          rows = lastRows.filter(function (r) {
+            return r.project === focusedProject
+          })
+        }
+        var key = scope + '|' + (scope === 'current' ? focusedProject : '')
+        if (key !== scopeKey) {
+          // a different office: everyone is already in place, nobody walks in
+          scopeKey = key
+          booted = false
+          agents = []
+        }
+        applyList(rows)
+        renderScope()
+      }
+      function renderScope() {
+        scopeEl.textContent = ''
+        var projects = {}
+        var elsewhere = 0
+        lastRows.forEach(function (r) {
+          projects[r.project || ''] = true
+          if (r.project !== focusedProject && (r.state === 'blocked' || r.state === 'waiting')) elsewhere++
+        })
+        if (Object.keys(projects).length < 2 && scope === 'current') return
+        function chip(id, text, warn) {
+          var b = document.createElement('button')
+          b.textContent = text
+          if (scope === id) b.className = 'on'
+          if (warn) {
+            var w = document.createElement('span')
+            w.className = 'warn'
+            w.textContent = ' · ' + warn
+            b.appendChild(w)
+          }
+          b.addEventListener('click', function () {
+            scope = id
+            applyScope()
+          })
+          scopeEl.appendChild(b)
+        }
+        chip('current', focusedProject || 'This project')
+        chip('all', 'All projects', elsewhere && scope === 'current' ? elsewhere + ' need you' : '')
+      }
+      async function refreshViaWorker() {
+        var snap = await orca.plugin.request('office.snapshot', {}, { timeoutMs: 20000 })
+        sessionInfo = snap.sessions || {}
+        var rows = []
+        ;(snap.workspaces || []).forEach(function (w) {
+          ;(w.agents || []).forEach(function (r) {
+            r.ws = w.id
+            r.wsName = w.project && w.project !== w.name ? w.project + ' / ' + w.name : w.name
+            r.project = w.project || w.name
+            r.termTitle = w.terminals ? w.terminals[r.terminalId] : null
+            rows.push(r)
+          })
+        })
+        viaWorker = true
+        lastRows = rows
+        if (snap.focus && snap.focus.project) focusedProject = snap.focus.project
+        applyScope()
+        noteEl.textContent = agents.length ? '' : 'No agents are open in Orca yet.'
+        if (snap.errors && snap.errors.length) console.log('office.snapshot: ' + snap.errors.join(' | '))
+      }
+      async function refresh() {
+        if (!HAS_ORCA) return
+        if (orca.plugin && orca.plugin.request) {
+          try {
+            await refreshViaWorker()
+            return
+          } catch (error) {
+            viaWorker = false
+            console.log('worker not available, showing this workspace only: ' + (error && error.message ? error.message : error))
+          }
+        }
+        try {
+          if (orca.host.has('workspace.readContext')) {
+            var c = await orca.host.call('workspace.readContext', {})
+            focusedWorkspaceId = c && c.workspaceId ? c.workspaceId : null
+            workspaceName = c && c.displayName ? c.displayName : ''
+            termTitles = {}
+            ;((c && c.terminals) || []).forEach(function (t) {
+              if (t.title) termTitles[t.id] = t.title
+            })
+          }
+          if (!orca.host.has('agents.list')) {
+            noteEl.textContent = 'This Orca cannot list agents (needs Orca 1.4.246 or newer).'
+            return
+          }
+          var res = await orca.host.call('agents.list', {})
+          applyList((res && res.agents) || [])
+          noteEl.textContent = agents.length ? '' : 'No agents in this workspace yet.'
+        } catch (error) {
+          noteEl.textContent = (error && error.code ? error.code + ': ' : '') + (error && error.message ? error.message : String(error))
+        }
+      }
+
+      function onStatus(p) {
+        if (!p) return
+        if (viaWorker) {
+          scheduleRefresh()
+          return
+        }
+        var state = p.mainAgent && p.mainAgent.state ? p.mainAgent.state : p.state
+        var since = p.mainAgent && p.mainAgent.stateStartedAt ? p.mainAgent.stateStartedAt : p.receivedAt || Date.now()
+        var a = null
+        if (p.terminalId)
+          a = find(function (x) {
+            return x.terminalId === p.terminalId
+          })
+        if (!a && p.paneKey)
+          a = find(function (x) {
+            return x.paneKey === p.paneKey
+          })
+        var inFocus = !p.workspaceId || !focusedWorkspaceId || p.workspaceId === focusedWorkspaceId
+        if (!a && inFocus) {
+          // Belongs to this workspace: the list is the source of truth.
+          scheduleRefresh()
+          return
+        }
+        if (!a) {
+          a = addAgent({ key: 'p:' + p.paneKey, paneKey: p.paneKey, terminalId: p.terminalId, remote: true })
+          assignDesks()
+        }
+        if (p.paneKey) a.paneKey = p.paneKey
+        if (p.title) a.title = p.title
+        if (a.state !== state) a.since = since
+        a.state = state
+        a.seen = Date.now()
+        renderList()
+      }
+
+      // ---------- layout ----------
+
+      var DESK_W = 44
+      var ROW_H = 56
+      var LOWER_WALL = 24
+      var LOWER_H = 104
+
+      var GROUP_GAP = 18
+      function rowExtra(row) {
+        var n = 0
+        for (var i = 1; i < groups.length; i++) if (groups[i].row0 <= row) n++
+        return n * GROUP_GAP
+      }
+      function rows() {
+        var maxDesk = 3
+        agents.forEach(function (a) {
+          if (a.desk > maxDesk) maxDesk = a.desk
+        })
+        return Math.floor(maxDesk / COLS) + 1
+      }
+      function breakY() {
+        return WALL_H + 18 + rows() * ROW_H + rowExtra(rows() - 1)
+      }
+      function height() {
+        return breakY() + LOWER_H
+      }
+      function deskPos(d) {
+        var col = d % COLS
+        var row = Math.floor(d / COLS)
+        return { x: 8 + col * 80 + 18, y: WALL_H + 24 + row * ROW_H + rowExtra(row) }
+      }
+      function seatPos(d) {
+        var p = deskPos(d)
+        return { x: p.x + 14, y: p.y - 16 }
+      }
+      function doorPos() {
+        return { x: 150, y: WALL_H - 14 }
+      }
+      var SPOTS = [
+        { x: 95, y: 32, sit: true },
+        { x: 147, y: 32, sit: true },
+        { x: 10, y: 38 },
+        { x: 58, y: 38 },
+        { x: 34, y: 46 },
+        { x: 110, y: 62 },
+        { x: 134, y: 62 },
+        { x: 14, y: 62 },
+      ]
+      function spotPos(i) {
+        var s = SPOTS[i % SPOTS.length]
+        var lap = Math.floor(i / SPOTS.length)
+        return { x: s.x + lap * 7, y: breakY() + s.y + (lap ? 3 : 0), sit: !!s.sit && lap === 0 }
+      }
+      function freeSpot() {
+        var used = {}
+        agents.forEach(function (a) {
+          if (a.spot >= 0) used[a.spot] = true
+        })
+        var s = 0
+        while (used[s]) s++
+        return s
+      }
+      function onBreak(a) {
+        return a.state === 'done' && !busyWorkers(a).length
+      }
+      function targetOf(a) {
+        if (onBreak(a)) {
+          if (a.spot < 0) a.spot = freeSpot()
+          return spotPos(a.spot)
+        }
+        a.spot = -1
+        return seatPos(a.desk)
+      }
+      function atTarget(a) {
+        var t = targetOf(a)
+        return Math.abs(a.x - t.x) < 1 && Math.abs(a.y - t.y) < 1
+      }
+
+      // ---------- sprites ----------
+
+      var OUT = '#2a1d1a'
+      var SHIRTS = { claude: '#d97757', trae: '#2fb573', codex: '#5b8def', gemini: '#8e6bd8', cursor: '#3aa7b8', opencode: '#c9a227' }
+      var FALLBACK = ['#c7577a', '#6c8f3d', '#b06a2c', '#4f77b3', '#8a5fb0', '#3f9c93']
+      var HAIRS = ['#2b2118', '#6b4423', '#1c1c24', '#c98a3c', '#e8e2d8', '#a8502c', '#3b2f4a']
+      var SKINS = ['#f6d3b3', '#e8b98f', '#c68b5c', '#8d5a3b']
+
+      // 16 x 21, facing the viewer. O outline, S skin, s blush, E eye, C shirt, c shirt shade,
+      // P trousers, K shoes.
+      var BODY = [
+        '................',
+        '................',
+        '....OOOOOOOO....',
+        '...OSSSSSSSSO...',
+        '..OSSSSSSSSSSO..',
+        '..OSSSSSSSSSSO..',
+        '..OSSESSSSESSO..',
+        '..OSSESSSSESSO..',
+        '..OSsSSSSSSsSO..',
+        '...OSSSSSSSSO...',
+        '....OOSSSSOO....',
+        '...OCCCCCCCCO...',
+        '..OCCCCCCCCCCO..',
+        '..OSOCCCCCCOSO..',
+        '..OSOCCCCCCOSO..',
+        '...OOccccccOO...',
+      ]
+      var LEGS = [
+        ['....OPPPPPPO....', '....OPPOOPPO....', '....OPPOOPPO....', '....OKKOOKKO....', '....OOO..OOO....'],
+        ['....OPPPPPPO....', '....OPPOOPPO....', '....OKKOOPPO....', '....OOO.OKKO....', '.........OOO....'],
+        ['....OPPPPPPO....', '....OPPOOPPO....', '....OPPOOKKO....', '....OKKO.OOO....', '....OOO.........'],
+      ]
+      // H hair, h hair highlight. Drawn over the body, from row 0.
+      var HAIRSTYLES = [
+        ['................', '....OOOOOOOO....', '...OHHHHHHHHO...', '..OHHhhHHHHHHO..', '..OHHHHHHHHHHO..', '..OHH......HHO..', '..OH........HO..'],
+        ['....OOOOOOOO....', '..OOHHHHHHHHOO..', '.OHHHhhHHHHHHHO.', '.OHHHHHHHHHHHHO.', '.OHHHHHHHHHHHHO.', '.OHHH......HHHO.', '.OHH........HHO.', '.OHH........HHO.', '..OO........OO..'],
+        ['................', '....OOOOOOOO....', '...OHHHHHHHHO...', '..OHHhhHHHHHHO..', '..OHHHHHHHHHHO..', '..OHHH....HHHO..', '.OHH........HHO.', '.OHH........HHO.', '.OHH........HHO.', '.OHHO......OHHO.', '..OO........OO..'],
+        ['.....O..O..O....', '....OHOOHOOHO...', '...OHHHHHHHHHO..', '..OHHhhHHHHHHO..', '..OHHHHHHHHHHO..', '..OHHHHHH..HHO..', '..OHH.......HO..'],
+        ['......OOOO......', '....OOHHHHOO....', '...OHHHHHHHHO...', '..OHHhhHHHHHHO..', '..OHHHHHHHHHHO..', '..OHH......HHO..', '..OH........HO..'],
+      ]
+
+      function hash(s) {
+        var h = 0
+        for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0
+        return h
+      }
+      function shade(hex, f) {
+        var n = parseInt(hex.slice(1), 16)
+        var rr = Math.max(0, Math.min(255, Math.round(((n >> 16) & 255) * f)))
+        var gg = Math.max(0, Math.min(255, Math.round(((n >> 8) & 255) * f)))
+        var bb = Math.max(0, Math.min(255, Math.round((n & 255) * f)))
+        return 'rgb(' + rr + ',' + gg + ',' + bb + ')'
+      }
+      function kindOf(a) {
+        var k = (a.kind || '').toLowerCase()
+        if (!k) {
+          var t = a.title.toLowerCase()
+          for (var name in SHIRTS) if (t.indexOf(name) >= 0) k = name
+        }
+        return k
+      }
+      function modelName(a) {
+        var k = kindOf(a)
+        return k ? k.charAt(0).toUpperCase() + k.slice(1) : 'Unknown model'
+      }
+      function shirtOf(a) {
+        return SHIRTS[kindOf(a)] || FALLBACK[hash(a.key) % FALLBACK.length]
+      }
+      // Tiny chest marks, 5 rows high: a pixel hint of each model's logo.
+      var LOGOS = {
+        claude: ['..L..', 'L.L.L', '.LLL.', 'L.L.L', '..L..'],
+        trae: ['LLLLLL', 'L....L', 'L.LL.L', 'L....L', 'LLLLLL'],
+        codex: ['.LLL.', 'L...L', 'L...L', 'L...L', '.LLL.'],
+      }
+
+      function r(x, y, w, h, c) {
+        ctx.fillStyle = c
+        ctx.fillRect(Math.round(x), Math.round(y), w, h)
+      }
+      function box(x, y, w, h, fill, line) {
+        r(x, y, w, h, line || OUT)
+        r(x + 1, y + 1, w - 2, h - 2, fill)
+      }
+      function sprite(lines, x, y, pal, maxRows) {
+        var n = maxRows === undefined ? lines.length : Math.min(lines.length, maxRows)
+        for (var j = 0; j < n; j++) {
+          var line = lines[j]
+          for (var i = 0; i < line.length; i++) {
+            var c = pal[line[i]]
+            if (c) {
+              ctx.fillStyle = c
+              ctx.fillRect(x + i, y + j, 1, 1)
+            }
+          }
+        }
+      }
+
+      // pose: 'walk' | 'stand' | 'desk' (cut at the desk) | 'chair' (cut at the armchair)
+      function drawPerson(a, pose, eyesShut) {
+        var x = Math.round(a.x)
+        var y = Math.round(a.y)
+        var h = hash(a.key)
+        var shirt = shirtOf(a)
+        var skin = SKINS[(h >>> 5) % SKINS.length]
+        var hair = HAIRS[(h >>> 2) % HAIRS.length]
+        var blink = eyesShut || (tick + (h % 37)) % 37 === 0
+        var pal = {
+          O: OUT,
+          S: skin,
+          s: shade(skin, 0.9),
+          E: blink ? shade(skin, 0.6) : '#1b1b1f',
+          C: shirt,
+          c: shade(shirt, 0.78),
+          P: '#39415a',
+          K: '#1f2333',
+          H: hair,
+          h: shade(hair, 1.35),
+        }
+        if (pose === 'desk' && a.state === 'working' && Math.floor(tick / 3) % 2 === 0) y += 1
+        if (pose === 'walk' || pose === 'stand') r(x + 3, y + 20, 10, 2, 'rgba(0,0,0,0.22)')
+        var body = BODY
+        if (blink) {
+          body = BODY.slice()
+          body[6] = '..OSSSSSSSSSSO..'
+        }
+        sprite(body, x, y, pal, 16)
+        if (pose === 'walk') sprite(LEGS[1 + (Math.floor(tick / 2) % 2)], x, y + 16, pal)
+        else if (pose === 'stand') sprite(LEGS[0], x, y + 16, pal)
+        var logo = LOGOS[kindOf(a)]
+        if (logo) sprite(logo, x + (logo[0].length === 6 ? 5 : 6), y + 11, { L: kindOf(a) === 'claude' ? '#fff1e0' : '#ffffff' })
+        sprite(HAIRSTYLES[h % HAIRSTYLES.length], x, y, pal)
+        if (pose === 'stand') {
+          // a cup of coffee
+          box(x + 12, y + 12, 4, 4, '#f4f4f4')
+        }
+      }
+
+      // ---------- rooms and furniture ----------
+
+      function drawWall(x, y, w, h) {
+        r(x, y, w, h, '#26324f')
+        r(x, y, w, 2, '#161d30')
+        r(x, y + h - 3, w, 3, '#111829')
+        r(x, y + h - 4, w, 1, '#3a4a70')
+      }
+      function drawBookshelf(x, y) {
+        box(x, y, 30, 24, '#c99a5b')
+        r(x + 1, y + 1, 28, 2, '#e0b877')
+        var cols = ['#b5443c', '#3f7fbf', '#3f9c5b', '#d9a441', '#7a5fb0', '#d0d0d8']
+        for (var s = 0; s < 2; s++) {
+          var sy = y + 4 + s * 10
+          r(x + 2, sy, 26, 8, '#7a5a34')
+          for (var b = 0; b < 8; b++) {
+            var hgt = 5 + ((b * 7 + s * 3 + x) % 3)
+            r(x + 3 + b * 3, sy + 8 - hgt, 2, hgt, cols[(b + s * 2 + x) % cols.length])
+          }
+        }
+      }
+      function drawPlant(x, y) {
+        box(x + 2, y + 9, 8, 7, '#c9764a')
+        r(x + 5, y + 2, 2, 8, '#2f7a45')
+        r(x + 1, y + 3, 4, 3, '#49a862')
+        r(x + 7, y + 1, 4, 3, '#49a862')
+        r(x, y + 6, 4, 2, '#3c9456')
+        r(x + 8, y + 5, 4, 2, '#3c9456')
+        r(x + 4, y, 3, 2, '#5dbd76')
+      }
+      function drawClock(x, y) {
+        box(x, y, 9, 9, '#f4f1e6')
+        r(x + 4, y + 2, 1, 3, OUT)
+        r(x + 4, y + 4, 3, 1, OUT)
+      }
+
+      function drawWorkRoom() {
+        var top = WALL_H
+        var bottom = breakY()
+        // wooden floor
+        r(0, top, W, bottom - top, '#b07a45')
+        for (var y = top; y < bottom; y += 8) {
+          r(0, y, W, 1, '#99683a')
+          for (var x = ((y - top) / 8) % 2 ? 12 : 0; x < W; x += 24) r(x, y, 1, 8, '#99683a')
+        }
+        // a low wall between projects, open at the centre aisle
+        for (var g = 1; g < groups.length; g++) {
+          var gy = deskPos(groups[g].row0 * COLS).y - 24 - GROUP_GAP + 4
+          ;[
+            [0, 70],
+            [106, W - 106],
+          ].forEach(function (seg) {
+            r(seg[0], gy, seg[1], 9, '#111829')
+            r(seg[0], gy, seg[1], 6, '#26324f')
+            r(seg[0], gy, seg[1], 1, '#3a4a70')
+          })
+        }
+        drawWall(0, 0, W, WALL_H)
+        drawBookshelf(6, 4)
+        drawBookshelf(38, 4)
+        drawBookshelf(98, 4)
+        drawClock(78, 8)
+        // door
+        box(146, 4, 20, WALL_H - 4, '#8a623f')
+        r(148, 6, 16, WALL_H - 8, '#9b7149')
+        r(161, 17, 2, 2, '#f0d27a')
+        // a stack of boxes and plants
+        box(4, top + 2, 10, 8, '#d8b27a')
+        box(7, top - 4, 9, 7, '#e3c08a')
+        drawPlant(162, top - 2)
+        drawPlant(2, bottom - 20)
+        drawPlant(162, bottom - 20)
+      }
+
+      function drawLowerRooms() {
+        var y0 = breakY()
+        var fy = y0 + LOWER_WALL
+        var H = height()
+        // kitchen: tiled floor
+        r(0, fy, 84, H - fy, '#ece4d2')
+        for (var y = fy; y < H; y += 8) r(0, y, 84, 1, '#d6ccb4')
+        for (var x = 0; x < 84; x += 8) r(x, fy, 1, H - fy, '#d6ccb4')
+        // lounge: carpet
+        r(88, fy, W - 88, H - fy, '#4f74a8')
+        for (var cy = fy + 3; cy < H; cy += 6) for (var cx = 90 + ((cy / 6) % 2 ? 3 : 0); cx < W; cx += 6) r(cx, cy, 1, 1, '#466898')
+        drawWall(0, y0, W, LOWER_WALL)
+        // doorways from the work room
+        r(34, y0, 18, LOWER_WALL, '#ece4d2')
+        r(122, y0, 18, LOWER_WALL, '#4f74a8')
+        // wall between kitchen and lounge
+        r(84, y0, 4, H - y0, '#161d30')
+        r(84, fy + 22, 4, 20, '#26324f')
+
+        // kitchen things
+        box(4, y0 + 2, 16, 26, '#dfe6ee') // vending machine
+        r(6, y0 + 4, 9, 14, '#3a4763')
+        for (var i = 0; i < 3; i++) for (var j = 0; j < 3; j++) r(7 + i * 3, y0 + 5 + j * 4, 2, 3, ['#d9534f', '#f0b840', '#4fa3d9'][(i + j) % 3])
+        r(16, y0 + 5, 2, 6, '#8f9bb0')
+        r(6, y0 + 21, 9, 3, '#3a4763')
+        box(22, y0 + 6, 9, 8, '#bfe4f5') // water cooler
+        box(22, y0 + 13, 9, 15, '#eef0f3')
+        r(25, y0 + 17, 3, 2, '#4a7bd0')
+        box(54, y0 + 14, 28, 14, '#c9a56e') // counter
+        r(55, y0 + 15, 26, 3, '#efe7d6')
+        box(57, y0 + 5, 11, 10, '#3a3a45') // coffee machine
+        r(59, y0 + 7, 7, 3, '#5d5d6c')
+        r(61, y0 + 12, 3, 2, '#f4f4f4')
+        r(66, y0 + 6, 1, 1, tick % 10 < 5 ? '#ff5a4f' : '#7a2a26')
+        var s = Math.floor(tick / 4) % 3
+        r(62 + (s === 1 ? 1 : 0), y0 + 10 - s, 1, 1, 'rgba(255,255,255,0.75)')
+        box(72, y0 + 10, 4, 5, '#f4f4f4')
+        box(77, y0 + 10, 4, 5, '#f4f4f4')
+        box(40, y0 + 26, 8, 9, '#8f9bb0') // bin
+        r(41, y0 + 27, 6, 2, '#5e6a80')
+
+        // lounge things
+        drawBookshelf(92, y0 + 1)
+        box(126, y0 + 4, 22, 13, '#c99a5b') // painting
+        r(128, y0 + 6, 18, 9, '#9fd3ee')
+        r(128, y0 + 11, 18, 4, '#5fae6a')
+        r(132, y0 + 9, 5, 3, '#7ec487')
+        r(141, y0 + 7, 2, 2, '#fff2a8')
+        drawPlant(160, y0 + 10)
+        drawPlant(90, H - 18)
+        drawPlant(162, H - 18)
+        // low table with a laptop and a mug
+        box(117, y0 + 44, 26, 14, '#a8783f')
+        r(118, y0 + 45, 24, 2, '#c29455')
+        box(121, y0 + 46, 9, 7, '#e8ecf2')
+        box(134, y0 + 48, 4, 4, '#f4f4f4')
+        // armchair backs (the fronts are drawn over whoever sits there)
+        chairBack(93, y0 + 38)
+        chairBack(145, y0 + 38)
+      }
+      function chairBack(x, y) {
+        box(x, y, 20, 14, '#c9688a')
+        r(x + 2, y + 2, 16, 3, '#dc86a4')
+      }
+      function chairFront(x, y) {
+        box(x, y + 8, 5, 14, '#b5567a')
+        box(x + 15, y + 8, 5, 14, '#b5567a')
+        box(x + 4, y + 14, 12, 8, '#c9688a')
+        r(x + 5, y + 15, 10, 2, '#dc86a4')
+      }
+
+      var TEAM_COLORS = ['255,214,102', '143,211,200', '231,166,196']
+      function drawTeams() {
+        links.forEach(function (t, i) {
+          var c = TEAM_COLORS[i % TEAM_COLORS.length]
+          var y = deskPos(t.row0 * COLS).y - 21
+          var h = t.rowsN * ROW_H - 5
+          r(10, y, W - 20, h, 'rgba(' + c + ',0.5)')
+          for (var x = 10; x < W - 10; x += 4) {
+            r(x, y, 2, 1, 'rgb(' + c + ')')
+            r(x, y + h - 1, 2, 1, 'rgb(' + c + ')')
+          }
+          for (var yy = y; yy < y + h; yy += 4) {
+            r(10, yy, 1, 2, 'rgb(' + c + ')')
+            r(W - 11, yy, 1, 2, 'rgb(' + c + ')')
+          }
+          t.workers.forEach(function (w) {
+            var a = deskPos(t.boss.desk)
+            var b = deskPos(w.desk)
+            var ax = a.x + DESK_W / 2
+            var ay = a.y + 5
+            var bx = b.x + DESK_W / 2
+            var by = b.y + 5
+            var n = Math.max(Math.abs(bx - ax), Math.abs(by - ay))
+            for (var k = 0; k < n; k += 4) r(ax + ((bx - ax) * k) / n, ay + ((by - ay) * k) / n, 2, 2, '#2a1d1a')
+            // a note travels between the two desks while both are there and the worker is busy
+            if (w.state !== 'done' && atTarget(t.boss) && atTarget(w)) {
+              var f = (tick % 40) / 20
+              if (f > 1) f = 2 - f
+              box(ax + (bx - ax) * f - 3, ay + (by - ay) * f - 3, 7, 6, '#ffffff')
+              r(ax + (bx - ax) * f - 1, ay + (by - ay) * f - 1, 3, 1, '#b3261e')
+            }
+          })
+        })
+      }
+      // which of the two is "speaking" now: the coordinator and its busy workers take turns
+      function speaking(a) {
+        var l = linkOf(a)
+        if (!l) return false
+        var busy = l.workers.filter(function (w) {
+          return w.state !== 'done' && atTarget(w)
+        })
+        if (!busy.length || !atTarget(l.boss)) return false
+        var turn = Math.floor(tick / 14) % (busy.length + 1)
+        return turn === 0 ? a === l.boss : busy[turn - 1] === a
+      }
+
+      function drawDeskChair(d) {
+        var p = seatPos(d)
+        box(p.x - 1, p.y + 7, 18, 10, '#e0c495')
+        r(p.x, p.y + 8, 16, 2, '#f0dab0')
+      }
+      function drawDesk(d, owner) {
+        var p = deskPos(d)
+        var x = p.x
+        var y = p.y
+        // legs, front, top
+        r(x + 2, y + 18, 3, 4, '#4a2e15')
+        r(x + DESK_W - 5, y + 18, 3, 4, '#4a2e15')
+        box(x, y + 8, DESK_W, 11, '#7a4d22', '#3a2412')
+        r(x + 1, y + 13, DESK_W - 2, 1, '#693f1a')
+        box(x, y, DESK_W, 10, '#9d6c38', '#3a2412')
+        r(x + 1, y + 1, DESK_W - 2, 1, '#b98448')
+        r(x + 1, y + 5, DESK_W - 2, 1, '#8b5e2f')
+        var seated = owner && !onBreak(owner) && atTarget(owner)
+        var working = seated && owner.state === 'working'
+        var needs = seated && (owner.state === 'blocked' || owner.state === 'waiting')
+        // the back of a laptop, with a status light
+        box(x + 15, y, 14, 7, '#e3e7ee', '#4b5263')
+        r(x + 17, y + 2, 10, 1, '#f6f8fb')
+        var led = working ? (Math.floor(tick / 3) % 2 ? '#3fe08a' : '#1f8f55') : needs ? '#f5a524' : '#737b8c'
+        r(x + 21, y + 4, 2, 2, led)
+        // keyboard side: hands when typing
+        if (working) {
+          var k = Math.floor(tick / 2) % 2
+          r(x + 11 + k, y + 3, 2, 2, '#f1c9a5')
+          r(x + 31 - k, y + 3, 2, 2, '#f1c9a5')
+        }
+        // mug, and a task sheet when another agent handed this one a task
+        box(x + 35, y + 2, 5, 5, '#f4f4f4')
+        r(x + 36, y + 3, 3, 1, '#7a4a25')
+        if (owner && owner.task) {
+          box(x + 3, y + 1, 9, 8, '#fff7d6', '#8a6a1e')
+          r(x + 5, y + 3, 5, 1, '#b08a2e')
+          r(x + 5, y + 5, 4, 1, '#b08a2e')
+        }
+        if (owner) drawNumber(agents.indexOf(owner) + 1, x + DESK_W / 2, y + 10, hoverKey === owner.key ? '#111' : shade(shirtOf(owner), 0.8))
+      }
+
+      var DIGITS = {
+        0: '111101101101111',
+        1: '010110010010111',
+        2: '111001111100111',
+        3: '111001111001111',
+        4: '101101111001001',
+        5: '111100111001111',
+        6: '111100111101111',
+        7: '111001001001001',
+        8: '111101111101111',
+        9: '111101111001111',
+      }
+      function drawNumber(n, cx, y, bg) {
+        var s = String(n)
+        var w = s.length * 4 + 1
+        var x = Math.round(cx - w / 2)
+        r(x, y, w, 7, bg)
+        for (var i = 0; i < s.length; i++) {
+          var bits = DIGITS[s[i]]
+          for (var k = 0; k < 15; k++) if (bits[k] === '1') r(x + 1 + i * 4 + (k % 3), y + 1 + Math.floor(k / 3), 1, 1, '#ffffff')
+        }
+      }
+
+      function drawBubble(a, kind) {
+        var x = Math.round(a.x) + 12
+        var y = Math.round(a.y) - 8
+        if (kind === 'needs' && Math.floor(tick / 5) % 2 === 0) y -= 1
+        box(x, y, 13, 10, kind === 'needs' ? '#ffd166' : '#ffffff')
+        r(x + 2, y + 9, 3, 1, kind === 'needs' ? '#ffd166' : '#ffffff')
+        r(x + 1, y + 10, 3, 1, OUT)
+        r(x + 2, y + 11, 1, 1, OUT)
+        if (kind === 'needs') {
+          r(x + 6, y + 2, 2, 4, '#b3261e')
+          r(x + 6, y + 7, 2, 1, '#b3261e')
+        } else if (kind === 'chat') {
+          r(x + 3, y + 3, 7, 1, '#4a5a80')
+          r(x + 3, y + 5, 5, 1, '#4a5a80')
+        } else if (kind === 'typing') {
+          var f = Math.floor(tick / 3) % 4
+          for (var i = 0; i < 3; i++) r(x + 3 + i * 3, y + (f === i ? 3 : 5), 2, 2, f === i ? '#2f8f5b' : '#9aa3b2')
+        } else {
+          var z = Math.floor(tick / 6) % 2
+          r(x + 3 + z, y + 3 - z, 4, 1, '#4a5a80')
+          r(x + 5 + z, y + 4 - z, 1, 1, '#4a5a80')
+          r(x + 4 + z, y + 5 - z, 1, 1, '#4a5a80')
+          r(x + 3 + z, y + 6 - z, 4, 1, '#4a5a80')
+        }
+      }
+
+      // People walk along the centre aisle and through the doorways, not through desks and walls.
+      function planPath(a, t) {
+        var y0 = breakY()
+        var hall = y0 - 26
+        var low = y0 + 28
+        var pts = []
+        var fromLow = a.y > y0 - 12
+        var toLow = t.y > y0 - 12
+        function door(x) {
+          return x < 84 ? 35 : 123
+        }
+        if (!fromLow && !toLow) {
+          pts.push({ x: 80, y: a.y }, { x: 80, y: t.y })
+        } else if (!fromLow && toLow) {
+          pts.push({ x: 80, y: a.y }, { x: 80, y: hall }, { x: door(t.x), y: hall }, { x: door(t.x), y: low }, { x: t.x, y: low })
+        } else if (fromLow && !toLow) {
+          pts.push({ x: a.x, y: low }, { x: door(a.x), y: low }, { x: door(a.x), y: hall }, { x: 80, y: hall }, { x: 80, y: t.y })
+        } else if (a.x < 84 !== t.x < 84) {
+          pts.push({ x: a.x, y: y0 + 48 }, { x: t.x, y: y0 + 48 })
+        }
+        pts.push({ x: t.x, y: t.y })
+        return pts
+      }
+      function step(a) {
+        var t = targetOf(a)
+        var id = t.x + ',' + t.y
+        if (a.pathFor !== id) {
+          a.pathFor = id
+          a.path = planPath(a, t)
+        }
+        var speed = 2
+        while (a.path.length) {
+          var p = a.path[0]
+          var dx = p.x - a.x
+          var dy = p.y - a.y
+          if (Math.abs(dx) < speed && Math.abs(dy) < speed) {
+            a.x = p.x
+            a.y = p.y
+            a.path.shift()
+            continue
+          }
+          if (Math.abs(dx) >= speed) a.x += dx > 0 ? speed : -speed
+          else a.y += dy > 0 ? speed : -speed
+          return true
+        }
+        return false
+      }
+
+      function draw() {
+        tick++
+        // forget agents of other workspaces that have been idle for a long time
+        var now = Date.now()
+        var before = agents.length
+        agents = agents.filter(function (a) {
+          return !(a.remote && a.state === 'done' && now - a.seen > REMOTE_TTL_MS)
+        })
+        if (agents.length !== before) renderList()
+
+        var H = height()
+        if (canvas.height !== H) canvas.height = H
+        var sig = groups
+          .map(function (g) {
+            return g.name
+          })
+          .join('|')
+        if (signsEl.getAttribute('data-sig') !== sig || signsEl.children.length !== Math.max(1, groups.length)) {
+          signsEl.setAttribute('data-sig', sig)
+          signsEl.textContent = ''
+          ;(groups.length ? groups : [{ name: '' }]).forEach(function (g) {
+            var el = document.createElement('div')
+            el.className = 'sign'
+            el.textContent = g.name ? g.name : 'Work area'
+            signsEl.appendChild(el)
+          })
+        }
+        for (var gi = 0; gi < signsEl.children.length; gi++) {
+          var sy = gi === 0 ? WALL_H + 7 : deskPos(groups[gi].row0 * COLS).y - 24 - GROUP_GAP + 8
+          signsEl.children[gi].style.top = (sy / H) * 100 + '%'
+        }
+        signBreak.style.top = ((breakY() + 3) / H) * 100 + '%'
+        ctx.imageSmoothingEnabled = false
+        r(0, 0, W, H, '#141a2b')
+        drawWorkRoom()
+        drawTeams()
+        drawLowerRooms()
+
+        var y0 = breakY()
+        var byDesk = {}
+        agents.forEach(function (a) {
+          byDesk[a.desk] = a
+        })
+        // Everything that can overlap is drawn back to front.
+        var items = []
+        var total = rows() * COLS
+        for (var d = 0; d < total; d++) {
+          ;(function (d) {
+            var p = deskPos(d)
+            items.push({ key: p.y - 20, draw: function () { drawDeskChair(d) } })
+            items.push({ key: p.y + 22, draw: function () { drawDesk(d, byDesk[d] || null) } })
+          })(d)
+        }
+        items.push({ key: y0 + 60, draw: function () { chairFront(93, y0 + 38) } })
+        items.push({ key: y0 + 60, draw: function () { chairFront(145, y0 + 38) } })
+        agents.forEach(function (a) {
+          var moving = step(a)
+          var t = targetOf(a)
+          var pose = moving ? 'walk' : onBreak(a) ? (t.sit ? 'chair' : 'stand') : 'desk'
+          var asleep = !moving && onBreak(a) && now - a.since > 10 * 60 * 1000
+          var key = pose === 'desk' ? a.y + 16 + 21 : pose === 'chair' ? y0 + 59 : a.y + 21
+          items.push({
+            key: key,
+            draw: function () {
+              drawPerson(a, pose, asleep)
+            },
+          })
+          items.push({
+            key: 100000,
+            draw: function () {
+              if (moving) return
+              if (a.state === 'blocked' || a.state === 'waiting') drawBubble(a, 'needs')
+              else if (speaking(a)) drawBubble(a, 'chat')
+              else if (a.state === 'working') drawBubble(a, 'typing')
+              else if (asleep) drawBubble(a, 'sleep')
+              if (pose !== 'desk') drawNumber(agents.indexOf(a) + 1, a.x + 8, a.y + 23, hoverKey === a.key ? '#111' : shade(shirtOf(a), 0.8))
+            },
+          })
+        })
+        // a name tag under each agent: the session name
+        var live = {}
+        agents.forEach(function (a) {
+          live[a.key] = true
+          var el = tagEls[a.key]
+          if (!el) {
+            el = tagEls[a.key] = document.createElement('div')
+            el.className = 'tag'
+            tagsEl.appendChild(el)
+          }
+          var seated = !onBreak(a)
+          var cx = seated ? deskPos(a.desk).x + DESK_W / 2 : a.x + 8
+          var cy = seated ? deskPos(a.desk).y + 22 : a.y + 31
+          if (el.textContent !== a.title) el.textContent = a.title
+          el.style.display = atTarget(a) ? 'block' : 'none'
+          el.style.left = (cx / W) * 100 + '%'
+          el.style.top = (cy / H) * 100 + '%'
+          el.style.borderBottom = '2px solid ' + shirtOf(a)
+        })
+        for (var key in tagEls) {
+          if (!live[key]) {
+            tagsEl.removeChild(tagEls[key])
+            delete tagEls[key]
+          }
+        }
+        items.sort(function (p, q) {
+          return p.key - q.key
+        })
+        items.forEach(function (it) {
+          it.draw()
+        })
+      }
+
+      // ---------- counts and chime ----------
+
+      var soundOn = false
+      var audio = null
+      var soundBtn = document.getElementById('sound')
+      soundBtn.addEventListener('click', function () {
+        soundOn = !soundOn
+        soundBtn.textContent = 'Chime: ' + (soundOn ? 'on' : 'off')
+        if (soundOn) chime()
+      })
+      function chime() {
+        try {
+          audio = audio || new (window.AudioContext || window.webkitAudioContext)()
+          ;[660, 880].forEach(function (f, i) {
+            var o = audio.createOscillator()
+            var g = audio.createGain()
+            o.type = 'square'
+            o.frequency.value = f
+            g.gain.setValueAtTime(0.04, audio.currentTime + i * 0.12)
+            g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + i * 0.12 + 0.18)
+            o.connect(g)
+            g.connect(audio.destination)
+            o.start(audio.currentTime + i * 0.12)
+            o.stop(audio.currentTime + i * 0.12 + 0.2)
+          })
+        } catch (error) {
+          // no sound in this frame: the picture still shows it
+        }
+      }
+      function needsYou(a) {
+        return a.state === 'blocked' || a.state === 'waiting'
+      }
+      var hadNeeds = {}
+      function renderCounts() {
+        var n = 0
+        var w = 0
+        var b = 0
+        var ring = false
+        var now = {}
+        agents.forEach(function (a) {
+          if (needsYou(a)) {
+            n++
+            now[a.key] = true
+            if (!hadNeeds[a.key]) ring = true
+          } else if (a.state === 'working' || busyWorkers(a).length) w++
+          else b++
+        })
+        hadNeeds = now
+        document.getElementById('nNeeds').textContent = String(n)
+        document.getElementById('nWork').textContent = String(w)
+        document.getElementById('nBreak').textContent = String(b)
+        document.getElementById('stage').className = n ? 'alert' : ''
+        if (ring && soundOn) chime()
+      }
+
+      // ---------- list under the office ----------
+
+      function ago(ms) {
+        var s = Math.max(0, Math.floor((Date.now() - ms) / 1000))
+        if (s < 60) return s + 's'
+        if (s < 3600) return Math.floor(s / 60) + 'm'
+        return Math.floor(s / 3600) + 'h ' + (Math.floor(s / 60) % 60) + 'm'
+      }
+      function compact(n) {
+        if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M'
+        if (n >= 1e3) return Math.round(n / 1e3) + 'k'
+        return String(n)
+      }
+      function stateText(a) {
+        if (a.state === 'working') return 'Working'
+        if (a.state === 'blocked' || a.state === 'waiting') return 'Needs you'
+        var busy = busyWorkers(a)
+        if (busy.length)
+          return (
+            'Waiting on ' +
+            busy
+              .map(function (w) {
+                return '#' + (agents.indexOf(w) + 1)
+              })
+              .join(', ')
+          )
+        return 'On break'
+      }
+      function teamText(a) {
+        var l = linkOf(a)
+        if (!l) return ''
+        if (l.boss === a)
+          return (
+            'Working with ' +
+            l.workers
+              .map(function (w) {
+                return '#' + (agents.indexOf(w) + 1) + ' ' + modelName(w)
+              })
+              .join(', ')
+          )
+        return 'Working for #' + (agents.indexOf(l.boss) + 1) + ' ' + modelName(l.boss)
+      }
+      function rank(a) {
+        if (needsYou(a)) return 0
+        if (a.state === 'working') return 1
+        if (busyWorkers(a).length) return 2
+        return 3
+      }
+      function renderList() {
+        renderCounts()
+        listEl.textContent = ''
+        var sorted = agents.slice().sort(function (p, q) {
+          return rank(p) - rank(q) || agents.indexOf(p) - agents.indexOf(q)
+        })
+        sorted.forEach(function (a) {
+          var i = agents.indexOf(a)
+          var li = document.createElement('li')
+          var num = document.createElement('span')
+          num.className = 'num'
+          num.style.background = shirtOf(a)
+          num.textContent = String(i + 1)
+          var name = document.createElement('span')
+          name.className = 'name'
+          name.textContent = a.title
+          var bits = []
+          bits.push(modelName(a))
+          if (a.wsName) bits.push(a.wsName)
+          if (teamText(a)) bits.push(teamText(a))
+          if (a.task) bits.push('task: ' + a.task)
+          if (a.remote) bits.push('other workspace')
+          if (bits.length) {
+            var sub = document.createElement('span')
+            sub.className = 'sub'
+            sub.textContent = bits.join(' · ')
+            name.appendChild(sub)
+          }
+          var st = document.createElement('span')
+          st.className = 'state' + (a.state === 'working' ? ' working' : a.state === 'done' ? '' : ' needs')
+          li.title = a.title
+          li.style.cursor = 'pointer'
+          li.addEventListener('click', function () {
+            focusAgent(a)
+          })
+          st.textContent = stateText(a) + ' · ' + ago(a.since)
+          li.appendChild(num)
+          li.appendChild(name)
+          li.appendChild(st)
+          li.addEventListener('mouseenter', function () {
+            hoverKey = a.key
+            li.className = 'hot'
+          })
+          li.addEventListener('mouseleave', function () {
+            hoverKey = null
+            li.className = ''
+          })
+          listEl.appendChild(li)
+        })
+      }
+
+      canvas.addEventListener('mousemove', function (e) {
+        var b = canvas.getBoundingClientRect()
+        var k = W / b.width
+        var mx = (e.clientX - b.left) * k
+        var my = (e.clientY - b.top) * k
+        var hit = find(function (a) {
+          return mx >= a.x && mx <= a.x + 16 && my >= a.y - 2 && my <= a.y + 22
+        })
+        hoverKey = hit ? hit.key : null
+        canvas.style.cursor = hit ? 'pointer' : 'default'
+        if (!hit) {
+          tipEl.style.display = 'none'
+          return
+        }
+        tipEl.textContent =
+          'Session: ' + hit.title + '\nModel: ' + modelName(hit) + (hit.wsName ? '\nWorkspace: ' + hit.wsName : '') + (hit.messages ? '\nMessages: ' + hit.messages + (hit.tokens ? ' · tokens: ' + compact(hit.tokens) : '') : '') + '\n' + stateText(hit) + ' · ' + ago(hit.since) + (teamText(hit) ? '\n' + teamText(hit) : '') + (hit.task ? '\nTask: ' + hit.task : '')
+        tipEl.style.display = 'block'
+        var wrap = document.getElementById('wrap').getBoundingClientRect()
+        tipEl.style.left = Math.max(4, Math.min(e.clientX - wrap.left + 8, wrap.width - 170)) + 'px'
+        tipEl.style.top = e.clientY - wrap.top + 14 + 'px'
+      })
+      function focusAgent(a) {
+        if (!HAS_ORCA || !viaWorker || !a) return
+        orca.plugin.request('office.focus', { terminalId: a.terminalId, workspaceId: a.ws }).catch(function (error) {
+          noteEl.textContent = 'Could not open that session: ' + (error && error.message ? error.message : error)
+        })
+      }
+      canvas.addEventListener('click', function () {
+        focusAgent(
+          find(function (a) {
+            return a.key === hoverKey
+          })
+        )
+      })
+      canvas.addEventListener('mouseleave', function () {
+        hoverKey = null
+        tipEl.style.display = 'none'
+      })
+
+      // ---------- start ----------
+
+      function demo() {
+        noteEl.textContent = 'Demo data (not running inside Orca).'
+        var now = Date.now()
+        lastRows = [
+          { terminalId: 'a', title: 'Plan the release', agent: 'claude', state: 'done', stateStartedAt: now - 120000, ws: 'w1', wsName: 'Project A / main', project: 'Project A' },
+          { terminalId: 'b', title: 'Worker: run the tests', agent: 'trae', state: 'working', stateStartedAt: now - 110000, task: { title: 'Run the tests' }, ws: 'w1', wsName: 'Project A / main', project: 'Project A' },
+          { terminalId: 'd', title: 'Draft the query', agent: 'trae', state: 'working', stateStartedAt: now - 30000, ws: 'w1', wsName: 'Project A / main', project: 'Project A' },
+          { terminalId: 'e', title: 'Write the report', agent: 'claude', state: 'done', stateStartedAt: now - 4000000, ws: 'w1', wsName: 'Project A / main', project: 'Project A' },
+          { terminalId: 'c', title: 'Migrate the charts', agent: 'claude', state: 'waiting', stateStartedAt: now - 90000, ws: 'w2', wsName: 'Project B / main', project: 'Project B' },
+          { terminalId: 'g', title: 'Fix the build', agent: 'trae', state: 'working', stateStartedAt: now - 60000, ws: 'w2', wsName: 'Project B / main', project: 'Project B' },
+          { terminalId: 'f', title: 'Review', agent: 'codex', state: 'done', stateStartedAt: now - 300000, ws: 'w2', wsName: 'Project B / main', project: 'Project B' },
+        ]
+        var many = /many(\d+)/.exec(location.hash)
+        if (many) {
+          // stress test: extra agents in the first project, a mix of working and idle
+          for (var k = 0; k < Number(many[1]); k++) {
+            lastRows.push({ terminalId: 'x' + k, title: 'Extra session ' + (k + 1), agent: k % 2 ? 'trae' : 'claude', state: k % 3 === 0 ? 'done' : 'working', stateStartedAt: now - 60000 * (k + 1), ws: 'w1', wsName: 'Project A / main', project: 'Project A' })
+          }
+        }
+        focusedProject = 'Project A'
+        if (location.hash.indexOf('all') >= 0) scope = 'all'
+        applyScope()
+        if (location.hash.indexOf('still') >= 0) {
+          // settle everyone at once, for a screenshot
+          agents.forEach(function (a) {
+            var t = targetOf(a)
+            a.x = t.x
+            a.y = t.y
+            a.pathFor = t.x + ',' + t.y
+            a.path = []
+          })
+          return
+        }
+        var states = ['working', 'waiting', 'done']
+        setInterval(function () {
+          var a = agents[Math.floor(Math.random() * agents.length)]
+          a.state = states[Math.floor(Math.random() * states.length)]
+          a.since = Date.now()
+          renderList()
+        }, 6000)
+      }
+
+      if (HAS_ORCA) {
+        try {
+          orca.on('agent.status.changed', onStatus)
+          orca.on('workspace.changed', function (p) {
+            focusedWorkspaceId = p && p.context && p.context.workspaceId ? p.context.workspaceId : null
+            scheduleRefresh()
+          })
+        } catch (error) {
+          noteEl.textContent = 'Live updates are not available: ' + (error && error.message ? error.message : String(error))
+        }
+        void refresh()
+      } else {
+        demo()
+      }
+
+      setInterval(function () {
+        if (!document.hidden) draw()
+      }, 100)
+      setInterval(function () {
+        if (document.hidden) return
+        if (HAS_ORCA) scheduleRefresh()
+        else renderList()
+      }, 15000)
+      draw()
+    </script>
+  </body>
+</html>
