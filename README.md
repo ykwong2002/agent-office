@@ -4,6 +4,16 @@ A pixel office for [Orca](https://github.com/stablyai/orca). Each coding agent o
 
 ![Agent Office](preview.png)
 
+## Why use it
+
+- **Everything stays on your computer.** It makes no network requests and sends nothing anywhere. There is no account, no server and no telemetry. All the art is drawn in code, so it loads nothing from the internet either.
+- **See who needs you at a glance.** An agent waiting on you gets a yellow "!" bubble, the office border pulses orange, and it moves to the top of the list. You do not have to click through tabs to find the one that is stuck.
+- **See who is busy and who is idle.** Working agents are at their desks. Idle ones are in the break room, and the ones that have been idle a long time are asleep.
+- **See who is working with whom.** A coordinator and the worker it handed a task to sit side by side, so you can tell "waiting on another agent" from "waiting on you".
+- **One room per project.** You only see the agents of the project you are in, with a warning if an agent in another project needs you.
+- **Read-only by design.** It never types into a terminal, never starts or stops an agent, and never reads a conversation in Orca. The whole thing is two small files you can read: `panel/index.html` and `worker.mjs`.
+- **Works in Orca and in VS Code** from the same drawing code.
+
 ## What it shows
 
 - **Working**: sits at a desk with a typing bubble and a green light on the laptop.
