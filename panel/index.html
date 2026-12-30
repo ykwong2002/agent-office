@@ -44,6 +44,7 @@
       #bar .grow {
         flex: 1 1 auto;
       }
+      #view,
       #sound {
         font: inherit;
         font-size: 10px;
@@ -54,10 +55,23 @@
         padding: 1px 6px;
         cursor: pointer;
       }
+      #row2 {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        margin: 0 2px 6px;
+      }
+      #row2 .grow {
+        flex: 1 1 auto;
+      }
       #scope {
         display: flex;
         gap: 6px;
-        margin: 0 2px 6px;
+        min-width: 0;
+      }
+      #bar span,
+      #row2 button {
+        white-space: nowrap;
       }
       #scope button {
         font: inherit;
@@ -68,7 +82,7 @@
         border-radius: 10px;
         padding: 1px 9px;
         cursor: pointer;
-        max-width: 60%;
+        max-width: 9em;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
@@ -206,10 +220,13 @@
         <span><span class="dot" style="background:#f5a524"></span><b id="nNeeds">0</b> need you</span>
         <span><span class="dot" style="background:#4cc38a"></span><b id="nWork">0</b> working</span>
         <span><span class="dot" style="background:#8a93a6"></span><b id="nBreak">0</b> on break</span>
+      </div>
+      <div id="row2">
+        <div id="scope"></div>
         <span class="grow"></span>
+        <button id="view" title="Switch between office and list">View: both</button>
         <button id="sound" title="Play a short chime when an agent starts needing you">Chime: off</button>
       </div>
-      <div id="scope"></div>
       <div id="stage">
         <canvas id="office" width="176" height="200"></canvas>
         <div id="signs"></div>
@@ -249,6 +266,32 @@
 
       var W = 176
       var COLS = 2
+      var settings = { chime: false, idleAwayMinutes: 240, sleepMinutes: 10 }
+      var awayRows = [] // idle for so long that they went home: in the list, not in the office
+      function snapAll() {
+        agents.forEach(function (a) {
+          var t = targetOf(a)
+          a.x = t.x
+          a.y = t.y
+          a.pathFor = t.x + ',' + t.y
+          a.path = []
+        })
+      }
+      // More desks per row when the panel is wide enough to keep them readable.
+      function fitColumns() {
+        var width = document.getElementById('stage').clientWidth || 0
+        var forced = /cols(\d)/.exec(location.hash)
+        var n = forced ? Number(forced[1]) : Math.max(2, Math.min(4, Math.floor(width / 170)))
+        if (n === COLS) return
+        COLS = n
+        W = 16 + n * 80
+        canvas.width = W
+        agents.forEach(function (a) {
+          a.spot = -1
+        })
+        assignDesks()
+        snapAll()
+      }
       var WALL_H = 30
       var REMOTE_TTL_MS = 2 * 60 * 60 * 1000
 
@@ -329,6 +372,7 @@
           a.sessionId = r.sessionId || a.sessionId || null
           // Orca gives no title for some sessions: fall back to the terminal's name, then the session id
           a.project = r.project || ''
+          a.helpers = r.helpers || []
           if (r.bossKey) a.bossKey = r.bossKey
           a.ws = r.ws || focusedWorkspaceId || ''
           a.wsName = r.wsName || workspaceName || ''
@@ -358,13 +402,7 @@
         if (!booted) {
           // on first load everyone is already in place; later arrivals walk in from the door
           booted = true
-          agents.forEach(function (a) {
-            var t = targetOf(a)
-            a.x = t.x
-            a.y = t.y
-            a.pathFor = t.x + ',' + t.y
-            a.path = []
-          })
+          snapAll()
         }
         renderList()
       }
@@ -385,6 +423,14 @@
             return r.project === focusedProject
           })
         }
+        var limit = settings.idleAwayMinutes * 60 * 1000
+        var nowMs = Date.now()
+        awayRows = rows.filter(function (r) {
+          return r.state === 'done' && nowMs - (r.stateStartedAt || nowMs) > limit
+        })
+        rows = rows.filter(function (r) {
+          return awayRows.indexOf(r) < 0
+        })
         var key = scope + '|' + (scope === 'current' ? focusedProject : '')
         if (key !== scopeKey) {
           // a different office: everyone is already in place, nobody walks in
@@ -535,7 +581,7 @@
         return WALL_H + 18 + rows() * ROW_H + rowExtra(rows() - 1)
       }
       function height() {
-        return breakY() + LOWER_H
+        return breakY() + lowerH()
       }
       function deskPos(d) {
         var col = d % COLS
@@ -547,22 +593,44 @@
         return { x: p.x + 14, y: p.y - 16 }
       }
       function doorPos() {
-        return { x: 150, y: WALL_H - 14 }
+        return { x: W - 26, y: WALL_H - 14 }
       }
-      var SPOTS = [
-        { x: 95, y: 32, sit: true },
-        { x: 147, y: 32, sit: true },
-        { x: 10, y: 38 },
-        { x: 58, y: 38 },
-        { x: 34, y: 46 },
-        { x: 110, y: 62 },
-        { x: 134, y: 62 },
-        { x: 14, y: 62 },
-      ]
+      // The lounge has one pair of armchairs per 80 px of extra width.
+      function loungeSets() {
+        return 1 + Math.max(0, Math.floor((W - 176) / 80))
+      }
+      function baseSpots() {
+        var list = []
+        var n = loungeSets()
+        for (var k = 0; k < n; k++) list.push({ x: 95 + k * 80, y: 32, sit: true }, { x: 147 + k * 80, y: 32, sit: true })
+        list.push({ x: 10, y: 38 }, { x: 58, y: 38 }, { x: 34, y: 46 })
+        for (var j = 0; j < n; j++) list.push({ x: 110 + j * 80, y: 62 }, { x: 134 + j * 80, y: 62 })
+        list.push({ x: 14, y: 62 })
+        return list
+      }
+      // When the break room is full it gets longer: extra rows of standing places.
+      function overflowXs() {
+        var xs = [10, 34, 58]
+        for (var x = 96; x + 16 < W - 4; x += 26) xs.push(x)
+        return xs
+      }
+      function extraRows() {
+        var top = -1
+        agents.forEach(function (a) {
+          if (a.spot > top) top = a.spot
+        })
+        var over = top + 1 - baseSpots().length
+        return over > 0 ? Math.ceil(over / overflowXs().length) : 0
+      }
+      function lowerH() {
+        return LOWER_H + extraRows() * 30
+      }
       function spotPos(i) {
-        var s = SPOTS[i % SPOTS.length]
-        var lap = Math.floor(i / SPOTS.length)
-        return { x: s.x + lap * 7, y: breakY() + s.y + (lap ? 3 : 0), sit: !!s.sit && lap === 0 }
+        var base = baseSpots()
+        if (i < base.length) return { x: base[i].x, y: breakY() + base[i].y, sit: !!base[i].sit }
+        var xs = overflowXs()
+        var k = i - base.length
+        return { x: xs[k % xs.length], y: breakY() + 92 + Math.floor(k / xs.length) * 30, sit: false }
       }
       function freeSpot() {
         return L.freeSpot(agents)
@@ -760,17 +828,18 @@
         drawBookshelf(6, 4)
         drawBookshelf(38, 4)
         drawBookshelf(98, 4)
+        for (var bx = 178; bx + 30 < W - 34; bx += 40) drawBookshelf(bx, 4)
         drawClock(78, 8)
         // door
-        box(146, 4, 20, WALL_H - 4, '#8a623f')
-        r(148, 6, 16, WALL_H - 8, '#9b7149')
-        r(161, 17, 2, 2, '#f0d27a')
+        box(W - 30, 4, 20, WALL_H - 4, '#8a623f')
+        r(W - 28, 6, 16, WALL_H - 8, '#9b7149')
+        r(W - 15, 17, 2, 2, '#f0d27a')
         // a stack of boxes and plants
         box(4, top + 2, 10, 8, '#d8b27a')
         box(7, top - 4, 9, 7, '#e3c08a')
-        drawPlant(162, top - 2)
+        drawPlant(W - 14, top - 2)
         drawPlant(2, bottom - 20)
-        drawPlant(162, bottom - 20)
+        drawPlant(W - 14, bottom - 20)
       }
 
       function drawLowerRooms() {
@@ -821,17 +890,24 @@
         r(128, y0 + 11, 18, 4, '#5fae6a')
         r(132, y0 + 9, 5, 3, '#7ec487')
         r(141, y0 + 7, 2, 2, '#fff2a8')
-        drawPlant(160, y0 + 10)
+        drawPlant(W - 16, y0 + 10)
         drawPlant(90, H - 18)
-        drawPlant(162, H - 18)
+        drawPlant(W - 14, H - 18)
         // low table with a laptop and a mug
         box(117, y0 + 44, 26, 14, '#a8783f')
         r(118, y0 + 45, 24, 2, '#c29455')
         box(121, y0 + 46, 9, 7, '#e8ecf2')
         box(134, y0 + 48, 4, 4, '#f4f4f4')
         // armchair backs (the fronts are drawn over whoever sits there)
-        chairBack(93, y0 + 38)
-        chairBack(145, y0 + 38)
+        for (var k = 0; k < loungeSets(); k++) {
+          if (k > 0) {
+            box(117 + k * 80, y0 + 44, 26, 14, '#a8783f')
+            r(118 + k * 80, y0 + 45, 24, 2, '#c29455')
+            box(134 + k * 80, y0 + 48, 4, 4, '#f4f4f4')
+          }
+          chairBack(93 + k * 80, y0 + 38)
+          chairBack(145 + k * 80, y0 + 38)
+        }
       }
       function chairBack(x, y) {
         box(x, y, 20, 14, '#c9688a')
@@ -888,6 +964,26 @@
         if (!busy.length || !atTarget(l.boss)) return false
         var turn = Math.floor(tick / 14) % (busy.length + 1)
         return turn === 0 ? a === l.boss : busy[turn - 1] === a
+      }
+
+      // A sub-agent: a small helper standing beside its parent's desk.
+      function drawHelper(x, y, shirt, i) {
+        var bob = Math.floor((tick + i * 3) / 4) % 2
+        y += bob
+        r(x + 1, y + 10, 6, 1, 'rgba(0,0,0,0.2)')
+        box(x + 1, y, 6, 6, '#f1c9a5')
+        r(x + 1, y, 6, 2, OUT)
+        r(x + 2, y + 3, 1, 1, OUT)
+        r(x + 5, y + 3, 1, 1, OUT)
+        box(x + 1, y + 5, 6, 5, shirt)
+      }
+      function drawHelpers(a) {
+        if (!a.helpers || !a.helpers.length || onBreak(a) || !atTarget(a)) return
+        var p = deskPos(a.desk)
+        var light = shade(shirtOf(a), 1.25)
+        var shown = Math.min(2, a.helpers.length)
+        for (var i = 0; i < shown; i++) drawHelper(p.x + DESK_W + 2 + i * 8, p.y + 2, light, i)
+        if (a.helpers.length > shown) drawNumber(a.helpers.length, p.x + DESK_W + 10, p.y - 7, '#39415a')
       }
 
       function drawDeskChair(d) {
@@ -1062,13 +1158,17 @@
             items.push({ key: p.y + 22, draw: function () { drawDesk(d, byDesk[d] || null) } })
           })(d)
         }
-        items.push({ key: y0 + 60, draw: function () { chairFront(93, y0 + 38) } })
-        items.push({ key: y0 + 60, draw: function () { chairFront(145, y0 + 38) } })
+        for (var ck = 0; ck < loungeSets(); ck++) {
+          ;(function (ox) {
+            items.push({ key: y0 + 60, draw: function () { chairFront(93 + ox, y0 + 38) } })
+            items.push({ key: y0 + 60, draw: function () { chairFront(145 + ox, y0 + 38) } })
+          })(ck * 80)
+        }
         agents.forEach(function (a) {
           var moving = step(a)
           var t = targetOf(a)
           var pose = moving ? 'walk' : onBreak(a) ? (t.sit ? 'chair' : 'stand') : 'desk'
-          var asleep = !moving && onBreak(a) && now - a.since > 10 * 60 * 1000
+          var asleep = !moving && onBreak(a) && now - a.since > settings.sleepMinutes * 60 * 1000
           var key = pose === 'desk' ? a.y + 16 + 21 : pose === 'chair' ? y0 + 59 : a.y + 21
           items.push({
             key: key,
@@ -1084,6 +1184,7 @@
               else if (speaking(a)) drawBubble(a, 'chat')
               else if (a.state === 'working') drawBubble(a, 'typing')
               else if (asleep) drawBubble(a, 'sleep')
+              drawHelpers(a)
               if (pose !== 'desk') drawNumber(agents.indexOf(a) + 1, a.x + 8, a.y + 23, hoverKey === a.key ? '#111' : shade(shirtOf(a), 0.8))
             },
           })
@@ -1102,10 +1203,13 @@
           var cx = seated ? deskPos(a.desk).x + DESK_W / 2 : a.x + 8
           var cy = seated ? deskPos(a.desk).y + 22 : a.y + 31
           if (el.textContent !== a.title) el.textContent = a.title
-          el.style.display = atTarget(a) ? 'block' : 'none'
+          // standing in the break room: the number is enough, the name shows on hover
+          var standing = !seated && !targetOf(a).sit
+          el.style.display = atTarget(a) && (!standing || hoverKey === a.key) ? 'block' : 'none'
           // break-room tags are narrower and kept inside the picture
-          el.style.maxWidth = seated ? '44%' : '26%'
-          el.style.left = Math.max(seated ? 22 : 13, Math.min(seated ? 78 : 87, (cx / W) * 100)) + '%'
+          var wide = seated ? (78 / W) * 100 : (46 / W) * 100
+          el.style.maxWidth = wide + '%'
+          el.style.left = Math.max(wide / 2, Math.min(100 - wide / 2, (cx / W) * 100)) + '%'
           el.style.top = (cy / H) * 100 + '%'
           el.style.borderBottom = '2px solid ' + shirtOf(a)
         })
@@ -1122,6 +1226,19 @@
           it.draw()
         })
       }
+
+      // ---------- view toggle ----------
+
+      var VIEWS = ['both', 'office', 'list']
+      var view = 0
+      var viewBtn = document.getElementById('view')
+      viewBtn.addEventListener('click', function () {
+        view = (view + 1) % VIEWS.length
+        viewBtn.textContent = 'View: ' + VIEWS[view]
+        document.getElementById('stage').style.display = VIEWS[view] === 'list' ? 'none' : ''
+        listEl.style.display = VIEWS[view] === 'office' ? 'none' : ''
+        fitColumns()
+      })
 
       // ---------- counts and chime ----------
 
@@ -1235,6 +1352,7 @@
           if (a.wsName) bits.push(a.wsName)
           if (teamText(a)) bits.push(teamText(a))
           if (a.task) bits.push('task: ' + a.task)
+          if (a.helpers && a.helpers.length) bits.push(a.helpers.length + (a.helpers.length === 1 ? ' sub-agent' : ' sub-agents'))
           if (a.remote) bits.push('other workspace')
           if (bits.length) {
             var sub = document.createElement('span')
@@ -1263,6 +1381,24 @@
           })
           listEl.appendChild(li)
         })
+        awayRows.forEach(function (r) {
+          var li = document.createElement('li')
+          li.style.opacity = '0.5'
+          var num = document.createElement('span')
+          num.className = 'num'
+          num.style.background = '#6b7280'
+          num.textContent = '–'
+          var name = document.createElement('span')
+          name.className = 'name'
+          name.textContent = r.title || 'Session'
+          var st = document.createElement('span')
+          st.className = 'state'
+          st.textContent = 'Gone home · ' + ago(r.stateStartedAt)
+          li.appendChild(num)
+          li.appendChild(name)
+          li.appendChild(st)
+          listEl.appendChild(li)
+        })
       }
 
       canvas.addEventListener('mousemove', function (e) {
@@ -1280,7 +1416,15 @@
           return
         }
         tipEl.textContent =
-          'Session: ' + hit.title + '\nModel: ' + modelName(hit) + (hit.wsName ? '\nWorkspace: ' + hit.wsName : '') + (hit.messages ? '\nMessages: ' + hit.messages + (hit.tokens ? ' · tokens: ' + compact(hit.tokens) : '') : '') + '\n' + stateText(hit) + ' · ' + ago(hit.since) + (teamText(hit) ? '\n' + teamText(hit) : '') + (hit.task ? '\nTask: ' + hit.task : '')
+          'Session: ' + hit.title + '\nModel: ' + modelName(hit) + (hit.wsName ? '\nWorkspace: ' + hit.wsName : '') + (hit.messages ? '\nMessages: ' + hit.messages + (hit.tokens ? ' · tokens: ' + compact(hit.tokens) : '') : '') + '\n' + stateText(hit) + ' · ' + ago(hit.since) + (teamText(hit) ? '\n' + teamText(hit) : '') + (hit.task ? '\nTask: ' + hit.task : '') +
+          (hit.helpers && hit.helpers.length
+            ? '\nSub-agents: ' +
+              hit.helpers
+                .map(function (h) {
+                  return h.title
+                })
+                .join('; ')
+            : '')
         tipEl.style.display = 'block'
         var wrap = document.getElementById('wrap').getBoundingClientRect()
         tipEl.style.left = Math.max(4, Math.min(e.clientX - wrap.left + 8, wrap.width - 170)) + 'px'
@@ -1321,6 +1465,8 @@
         if (location.hash.indexOf('team3') >= 0) {
           lastRows.push({ terminalId: 'h', title: 'Worker: update the docs', agent: 'trae', state: 'working', stateStartedAt: now - 50000, task: { title: 'Update the docs' }, ws: 'w1', wsName: 'Project A / main', project: 'Project A' })
         }
+        lastRows[2].helpers = [{ title: 'Find the config loader', type: 'Explore' }, { title: 'Check the tests', type: 'Explore' }, { title: 'Read the docs', type: 'Explore' }]
+        lastRows.push({ terminalId: 'z', title: 'Last week\'s clean-up', agent: 'claude', state: 'done', stateStartedAt: now - 9 * 3600000, ws: 'w1', wsName: 'Project A / main', project: 'Project A' })
         if (location.hash.indexOf('needs') >= 0) {
           lastRows[2].state = 'blocked'
           lastRows[3].state = 'waiting'
@@ -1373,6 +1519,13 @@
           if (!m || m.type !== 'snapshot') return
           lastRows = m.rows || []
           if (m.focusProject) focusedProject = m.focusProject
+          if (m.settings) {
+            for (var sk in m.settings) settings[sk] = m.settings[sk]
+            if (settings.chime && !soundOn) {
+              soundOn = true
+              soundBtn.textContent = 'Chime: on'
+            }
+          }
           // a folder with no sessions of its own: show everything instead of an empty room
           if (
             scope === 'current' &&
@@ -1390,6 +1543,9 @@
         demo()
       }
 
+      fitColumns()
+      if (typeof ResizeObserver === 'function') new ResizeObserver(fitColumns).observe(document.getElementById('stage'))
+      else window.addEventListener('resize', fitColumns)
       setInterval(function () {
         if (!document.hidden) draw()
       }, 100)

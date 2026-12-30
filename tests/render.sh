@@ -8,7 +8,7 @@ CHROME="${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
 [ -n "$CHROME" ] || { echo "No Chrome found. Set CHROME=/path/to/chrome"; exit 2; }
 mkdir -p tests/out
 fail=0
-for scene in still still-all still-needs still-team3 still-all-many14 still-many30; do
+for scene in still still-all still-needs still-team3 still-all-many14 still-many30 still-all-many14-cols3 still-many30-cols4; do
   log="$("$CHROME" --headless=new --disable-gpu --hide-scrollbars --window-size=500,1400 \
     --virtual-time-budget=3000 --enable-logging=stderr \
     --screenshot="tests/out/$scene.png" "file://$PWD/panel/index.html#$scene" 2>&1 || true)"
