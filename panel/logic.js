@@ -1,0 +1,233 @@
+// Agent Office: the decisions, with no drawing in them, so they can be unit-tested.
+// Loaded as a plain script by the panel (global `OfficeLogic`) and with `require` by the tests.
+;(function (root) {
+  'use strict'
+
+  var KNOWN_KINDS = ['claude', 'trae', 'codex', 'gemini', 'cursor', 'opencode']
+
+  // A stable, always non-negative number from a string. Callers pick list entries with it, so
+  // they must use `>>>` (not `>>`) when shifting, or a large value turns negative.
+  function hash(s) {
+    var h = 0
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0
+    return h
+  }
+  function pick(list, h, shift) {
+    return list[(h >>> (shift || 0)) % list.length]
+  }
+
+  function kindOf(a) {
+    var k = (a.kind || '').toLowerCase()
+    if (!k) {
+      var t = (a.title || '').toLowerCase()
+      for (var i = 0; i < KNOWN_KINDS.length; i++) if (t.indexOf(KNOWN_KINDS[i]) >= 0) k = KNOWN_KINDS[i]
+    }
+    return k
+  }
+  function modelName(a) {
+    var k = kindOf(a)
+    return k ? k.charAt(0).toUpperCase() + k.slice(1) : 'Unknown model'
+  }
+
+  function needsYou(a) {
+    return a.state === 'blocked' || a.state === 'waiting'
+  }
+
+  // The host says that an agent was handed a task, but not always by whom. The coordinator is
+  // inferred: an agent of the same workspace with no task of its own, preferring one that is
+  // still active, then a different model, then the one whose state changed closest in time.
+  // A host that does know sets `bossKey` on the worker and that wins.
+  function pickBoss(w, bosses, now) {
+    if (w.bossKey) {
+      for (var i = 0; i < bosses.length; i++) if (bosses[i].key === w.bossKey) return bosses[i]
+    }
+    if (!bosses.length) return null
+    var pool = bosses.filter(function (b) {
+      return b.state !== 'done' || now - b.since < 30 * 60 * 1000
+    })
+    if (!pool.length) pool = bosses
+    var other = pool.filter(function (b) {
+      return kindOf(b) !== kindOf(w)
+    })
+    if (other.length) pool = other
+    pool = pool.slice().sort(function (p, q) {
+      return Math.abs(p.since - w.since) - Math.abs(q.since - w.since)
+    })
+    w.bossKey = pool[0].key
+    return pool[0]
+  }
+
+  // Works out who works with whom and gives every agent a desk number.
+  // Returns { links: [{ boss, workers, row0, rowsN }], groups: [{ name, row0 }] }.
+  // Each project gets its own block of desks. Inside it a team sits together and keeps its own
+  // row(s); everyone else fills the desks after.
+  function layout(agents, focusedProject, cols, now) {
+    now = now || Date.now()
+    var local = agents.filter(function (a) {
+      return !a.remote
+    })
+    var allBosses = local.filter(function (a) {
+      return !a.task
+    })
+    var links = []
+    local.forEach(function (w) {
+      if (!w.task) return
+      var boss = pickBoss(
+        w,
+        allBosses.filter(function (b) {
+          return b.ws === w.ws
+        }),
+        now
+      )
+      if (!boss) return
+      var t = links.filter(function (l) {
+        return l.boss === boss
+      })[0]
+      if (!t) {
+        t = { boss: boss, workers: [] }
+        links.push(t)
+      }
+      t.workers.push(w)
+    })
+
+    var d = 0
+    var placed = {}
+    var names = []
+    agents.forEach(function (a) {
+      if (names.indexOf(a.project || '') < 0) names.push(a.project || '')
+    })
+    names.sort(function (p, q) {
+      return (q === focusedProject) - (p === focusedProject) || p.localeCompare(q)
+    })
+    var groups = []
+    function pad() {
+      if (d % cols) d += cols - (d % cols)
+    }
+    names.forEach(function (name) {
+      pad()
+      groups.push({ name: name, row0: d / cols })
+      links.forEach(function (t) {
+        if ((t.boss.project || '') !== name) return
+        pad()
+        t.row0 = d / cols
+        ;[t.boss].concat(t.workers).forEach(function (m) {
+          m.desk = d++
+          placed[m.key] = true
+        })
+        pad()
+        t.rowsN = d / cols - t.row0
+      })
+      agents.forEach(function (a) {
+        if ((a.project || '') === name && !placed[a.key]) {
+          a.desk = d++
+          placed[a.key] = true
+        }
+      })
+    })
+    return { links: links, groups: groups }
+  }
+
+  function linkOf(links, a) {
+    for (var i = 0; i < links.length; i++) {
+      if (links[i].boss === a || links[i].workers.indexOf(a) >= 0) return links[i]
+    }
+    return null
+  }
+  // A coordinator whose worker is still busy stays at its desk: it is waiting on that worker.
+  function busyWorkers(links, a) {
+    var l = linkOf(links, a)
+    if (!l || l.boss !== a) return []
+    return l.workers.filter(function (w) {
+      return w.state !== 'done'
+    })
+  }
+  function onBreak(links, a) {
+    return a.state === 'done' && !busyWorkers(links, a).length
+  }
+  // Order of the list under the office: who needs you first.
+  function rank(links, a) {
+    if (needsYou(a)) return 0
+    if (a.state === 'working') return 1
+    if (busyWorkers(links, a).length) return 2
+    return 3
+  }
+  function counts(links, agents) {
+    var c = { needs: 0, working: 0, idle: 0 }
+    agents.forEach(function (a) {
+      if (needsYou(a)) c.needs++
+      else if (a.state === 'working' || busyWorkers(links, a).length) c.working++
+      else c.idle++
+    })
+    return c
+  }
+
+  // The lowest break-room place nobody holds.
+  function freeSpot(agents) {
+    var used = {}
+    agents.forEach(function (a) {
+      if (a.spot >= 0) used[a.spot] = true
+    })
+    var s = 0
+    while (used[s]) s++
+    return s
+  }
+
+  // People walk along the centre aisle and through the doorways, not through desks and walls.
+  // geom: { y0: top of the lower rooms, aisleX, splitX: wall between the two lower rooms,
+  //         doorLeft, doorRight }
+  function planPath(from, to, geom) {
+    var hall = geom.y0 - 26
+    var low = geom.y0 + 28
+    var pts = []
+    var fromLow = from.y > geom.y0 - 12
+    var toLow = to.y > geom.y0 - 12
+    function door(x) {
+      return x < geom.splitX ? geom.doorLeft : geom.doorRight
+    }
+    if (!fromLow && !toLow) {
+      pts.push({ x: geom.aisleX, y: from.y }, { x: geom.aisleX, y: to.y })
+    } else if (!fromLow && toLow) {
+      pts.push({ x: geom.aisleX, y: from.y }, { x: geom.aisleX, y: hall }, { x: door(to.x), y: hall }, { x: door(to.x), y: low }, { x: to.x, y: low })
+    } else if (fromLow && !toLow) {
+      pts.push({ x: from.x, y: low }, { x: door(from.x), y: low }, { x: door(from.x), y: hall }, { x: geom.aisleX, y: hall }, { x: geom.aisleX, y: to.y })
+    } else if (from.x < geom.splitX !== to.x < geom.splitX) {
+      pts.push({ x: from.x, y: geom.y0 + 48 }, { x: to.x, y: geom.y0 + 48 })
+    }
+    pts.push({ x: to.x, y: to.y })
+    return pts
+  }
+
+  function ago(ms, now) {
+    var s = Math.max(0, Math.floor(((now || Date.now()) - ms) / 1000))
+    if (s < 60) return s + 's'
+    if (s < 3600) return Math.floor(s / 60) + 'm'
+    return Math.floor(s / 3600) + 'h ' + (Math.floor(s / 60) % 60) + 'm'
+  }
+  function compact(n) {
+    if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M'
+    if (n >= 1e3) return Math.round(n / 1e3) + 'k'
+    return String(n)
+  }
+
+  var api = {
+    KNOWN_KINDS: KNOWN_KINDS,
+    hash: hash,
+    pick: pick,
+    kindOf: kindOf,
+    modelName: modelName,
+    needsYou: needsYou,
+    pickBoss: pickBoss,
+    layout: layout,
+    linkOf: linkOf,
+    busyWorkers: busyWorkers,
+    onBreak: onBreak,
+    rank: rank,
+    counts: counts,
+    freeSpot: freeSpot,
+    planPath: planPath,
+    ago: ago,
+    compact: compact,
+  }
+  if (typeof module !== 'undefined' && module.exports) module.exports = api
+  else root.OfficeLogic = api
+})(typeof self !== 'undefined' ? self : this)

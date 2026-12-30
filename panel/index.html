@@ -220,8 +220,10 @@
       <div id="note"></div>
       <ul id="list"></ul>
     </div>
+    <script src="logic.js"></script>
     <script>
       'use strict'
+      var L = OfficeLogic
       // Agent Office: a read-only view. It only calls workspace.readContext and agents.list,
       // and listens to agent.status.changed and workspace.changed. No network, no storage.
 
@@ -301,107 +303,16 @@
         return a
       }
 
-      // Orca tells a panel that an agent was handed a task, but not by whom. The coordinator is
-      // inferred: an agent of this workspace with no task of its own, preferring one that is still
-      // active, then a different model, then the one whose state changed closest in time.
-      function pickBoss(w, bosses) {
-        if (w.bossKey) {
-          var kept = bosses.filter(function (b) {
-            return b.key === w.bossKey
-          })[0]
-          if (kept) return kept
-        }
-        if (!bosses.length) return null
-        var pool = bosses.filter(function (b) {
-          return b.state !== 'done' || Date.now() - b.since < 30 * 60 * 1000
-        })
-        if (!pool.length) pool = bosses
-        var other = pool.filter(function (b) {
-          return kindOf(b) !== kindOf(w)
-        })
-        if (other.length) pool = other
-        pool = pool.slice().sort(function (p, q) {
-          return Math.abs(p.since - w.since) - Math.abs(q.since - w.since)
-        })
-        w.bossKey = pool[0].key
-        return pool[0]
-      }
       function assignDesks() {
-        var local = agents.filter(function (a) {
-          return !a.remote
-        })
-        var allBosses = local.filter(function (a) {
-          return !a.task
-        })
-        links = []
-        local.forEach(function (w) {
-          if (!w.task) return
-          var boss = pickBoss(
-            w,
-            allBosses.filter(function (b) {
-              return b.ws === w.ws
-            })
-          )
-          if (!boss) return
-          var t = links.filter(function (l) {
-            return l.boss === boss
-          })[0]
-          if (!t) {
-            t = { boss: boss, workers: [] }
-            links.push(t)
-          }
-          t.workers.push(w)
-        })
-        // Each project gets its own block of desks. Inside it, a team sits together and keeps its
-        // own row(s); everyone else fills the desks after.
-        var d = 0
-        var placed = {}
-        var names = []
-        agents.forEach(function (a) {
-          if (names.indexOf(a.project || '') < 0) names.push(a.project || '')
-        })
-        names.sort(function (p, q) {
-          return (q === focusedProject) - (p === focusedProject) || p.localeCompare(q)
-        })
-        groups = []
-        function pad() {
-          if (d % COLS) d += COLS - (d % COLS)
-        }
-        names.forEach(function (name) {
-          pad()
-          groups.push({ name: name, row0: d / COLS })
-          links.forEach(function (t) {
-            if ((t.boss.project || '') !== name) return
-            pad()
-            t.row0 = d / COLS
-            ;[t.boss].concat(t.workers).forEach(function (m) {
-              m.desk = d++
-              placed[m.key] = true
-            })
-            pad()
-            t.rowsN = d / COLS - t.row0
-          })
-          agents.forEach(function (a) {
-            if ((a.project || '') === name && !placed[a.key]) {
-              a.desk = d++
-              placed[a.key] = true
-            }
-          })
-        })
+        var res = L.layout(agents, focusedProject, COLS, Date.now())
+        links = res.links
+        groups = res.groups
       }
       function linkOf(a) {
-        for (var i = 0; i < links.length; i++) {
-          if (links[i].boss === a || links[i].workers.indexOf(a) >= 0) return links[i]
-        }
-        return null
+        return L.linkOf(links, a)
       }
-      // a coordinator whose worker is still busy stays at its desk: it is waiting on that worker
       function busyWorkers(a) {
-        var l = linkOf(a)
-        if (!l || l.boss !== a) return []
-        return l.workers.filter(function (w) {
-          return w.state !== 'done'
-        })
+        return L.busyWorkers(links, a)
       }
 
       function applyList(rows) {
@@ -654,16 +565,10 @@
         return { x: s.x + lap * 7, y: breakY() + s.y + (lap ? 3 : 0), sit: !!s.sit && lap === 0 }
       }
       function freeSpot() {
-        var used = {}
-        agents.forEach(function (a) {
-          if (a.spot >= 0) used[a.spot] = true
-        })
-        var s = 0
-        while (used[s]) s++
-        return s
+        return L.freeSpot(agents)
       }
       function onBreak(a) {
-        return a.state === 'done' && !busyWorkers(a).length
+        return L.onBreak(links, a)
       }
       function targetOf(a) {
         if (onBreak(a)) {
@@ -720,11 +625,7 @@
         ['......OOOO......', '....OOHHHHOO....', '...OHHHHHHHHO...', '..OHHhhHHHHHHO..', '..OHHHHHHHHHHO..', '..OHH......HHO..', '..OH........HO..'],
       ]
 
-      function hash(s) {
-        var h = 0
-        for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0
-        return h
-      }
+      var hash = L.hash
       function shade(hex, f) {
         var n = parseInt(hex.slice(1), 16)
         var rr = Math.max(0, Math.min(255, Math.round(((n >> 16) & 255) * f)))
@@ -732,20 +633,10 @@
         var bb = Math.max(0, Math.min(255, Math.round((n & 255) * f)))
         return 'rgb(' + rr + ',' + gg + ',' + bb + ')'
       }
-      function kindOf(a) {
-        var k = (a.kind || '').toLowerCase()
-        if (!k) {
-          var t = a.title.toLowerCase()
-          for (var name in SHIRTS) if (t.indexOf(name) >= 0) k = name
-        }
-        return k
-      }
-      function modelName(a) {
-        var k = kindOf(a)
-        return k ? k.charAt(0).toUpperCase() + k.slice(1) : 'Unknown model'
-      }
+      var kindOf = L.kindOf
+      var modelName = L.modelName
       function shirtOf(a) {
-        return SHIRTS[kindOf(a)] || FALLBACK[hash(a.key) % FALLBACK.length]
+        return SHIRTS[kindOf(a)] || L.pick(FALLBACK, hash(a.key), 0)
       }
       // Tiny chest marks, 5 rows high: a pixel hint of each model's logo.
       var LOGOS = {
@@ -782,8 +673,8 @@
         var y = Math.round(a.y)
         var h = hash(a.key)
         var shirt = shirtOf(a)
-        var skin = SKINS[(h >>> 5) % SKINS.length]
-        var hair = HAIRS[(h >>> 2) % HAIRS.length]
+        var skin = L.pick(SKINS, h, 5)
+        var hair = L.pick(HAIRS, h, 2)
         var blink = eyesShut || (tick + (h % 37)) % 37 === 0
         var pal = {
           O: OUT,
@@ -809,7 +700,7 @@
         else if (pose === 'stand') sprite(LEGS[0], x, y + 16, pal)
         var logo = LOGOS[kindOf(a)]
         if (logo) sprite(logo, x + (logo[0].length === 6 ? 5 : 6), y + 11, { L: kindOf(a) === 'claude' ? '#fff1e0' : '#ffffff' })
-        sprite(HAIRSTYLES[h % HAIRSTYLES.length], x, y, pal)
+        sprite(L.pick(HAIRSTYLES, h, 0), x, y, pal)
         if (pose === 'stand') {
           // a cup of coffee
           box(x + 12, y + 12, 4, 4, '#f4f4f4')
@@ -1098,28 +989,8 @@
         }
       }
 
-      // People walk along the centre aisle and through the doorways, not through desks and walls.
       function planPath(a, t) {
-        var y0 = breakY()
-        var hall = y0 - 26
-        var low = y0 + 28
-        var pts = []
-        var fromLow = a.y > y0 - 12
-        var toLow = t.y > y0 - 12
-        function door(x) {
-          return x < 84 ? 35 : 123
-        }
-        if (!fromLow && !toLow) {
-          pts.push({ x: 80, y: a.y }, { x: 80, y: t.y })
-        } else if (!fromLow && toLow) {
-          pts.push({ x: 80, y: a.y }, { x: 80, y: hall }, { x: door(t.x), y: hall }, { x: door(t.x), y: low }, { x: t.x, y: low })
-        } else if (fromLow && !toLow) {
-          pts.push({ x: a.x, y: low }, { x: door(a.x), y: low }, { x: door(a.x), y: hall }, { x: 80, y: hall }, { x: 80, y: t.y })
-        } else if (a.x < 84 !== t.x < 84) {
-          pts.push({ x: a.x, y: y0 + 48 }, { x: t.x, y: y0 + 48 })
-        }
-        pts.push({ x: t.x, y: t.y })
-        return pts
+        return L.planPath(a, t, { y0: breakY(), aisleX: 80, splitX: 84, doorLeft: 35, doorRight: 123 })
       }
       function step(a) {
         var t = targetOf(a)
@@ -1289,9 +1160,7 @@
           // no sound in this frame: the picture still shows it
         }
       }
-      function needsYou(a) {
-        return a.state === 'blocked' || a.state === 'waiting'
-      }
+      var needsYou = L.needsYou
       var hadNeeds = {}
       function renderCounts() {
         var n = 0
@@ -1318,16 +1187,9 @@
       // ---------- list under the office ----------
 
       function ago(ms) {
-        var s = Math.max(0, Math.floor((Date.now() - ms) / 1000))
-        if (s < 60) return s + 's'
-        if (s < 3600) return Math.floor(s / 60) + 'm'
-        return Math.floor(s / 3600) + 'h ' + (Math.floor(s / 60) % 60) + 'm'
+        return L.ago(ms)
       }
-      function compact(n) {
-        if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M'
-        if (n >= 1e3) return Math.round(n / 1e3) + 'k'
-        return String(n)
-      }
+      var compact = L.compact
       function stateText(a) {
         if (a.state === 'working') return 'Working'
         if (a.state === 'blocked' || a.state === 'waiting') return 'Needs you'
@@ -1358,10 +1220,7 @@
         return 'Working for #' + (agents.indexOf(l.boss) + 1) + ' ' + modelName(l.boss)
       }
       function rank(a) {
-        if (needsYou(a)) return 0
-        if (a.state === 'working') return 1
-        if (busyWorkers(a).length) return 2
-        return 3
+        return L.rank(links, a)
       }
       function renderList() {
         renderCounts()
@@ -1467,6 +1326,14 @@
           { terminalId: 'g', title: 'Fix the build', agent: 'trae', state: 'working', stateStartedAt: now - 60000, ws: 'w2', wsName: 'Project B / main', project: 'Project B' },
           { terminalId: 'f', title: 'Review', agent: 'codex', state: 'done', stateStartedAt: now - 300000, ws: 'w2', wsName: 'Project B / main', project: 'Project B' },
         ]
+        if (location.hash.indexOf('team3') >= 0) {
+          lastRows.push({ terminalId: 'h', title: 'Worker: update the docs', agent: 'trae', state: 'working', stateStartedAt: now - 50000, task: { title: 'Update the docs' }, ws: 'w1', wsName: 'Project A / main', project: 'Project A' })
+        }
+        if (location.hash.indexOf('needs') >= 0) {
+          lastRows[2].state = 'blocked'
+          lastRows[3].state = 'waiting'
+          lastRows[3].stateStartedAt = now - 400000
+        }
         var many = /many(\d+)/.exec(location.hash)
         if (many) {
           // stress test: extra agents in the first project, a mix of working and idle
