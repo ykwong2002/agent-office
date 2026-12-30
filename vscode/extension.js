@@ -9,9 +9,16 @@ const POLL_MS = 3000
 
 function snapshot() {
   const folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0]
+  const config = vscode.workspace.getConfiguration('agentOffice')
   return scan({
-    hours: vscode.workspace.getConfiguration('agentOffice').get('recentHours', 2),
+    hours: config.get('recentHours', 2),
+    agents: config.get('agents', ['claude', 'trae', 'codex']),
     focusFolder: folder ? folder.uri.fsPath : null,
+    settings: {
+      chime: config.get('chime', false),
+      idleAwayMinutes: config.get('idleAwayMinutes', 240),
+      sleepMinutes: config.get('sleepMinutes', 10),
+    },
   })
 }
 

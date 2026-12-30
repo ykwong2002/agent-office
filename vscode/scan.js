@@ -4,6 +4,7 @@
 // this computer and works out each session's state from the last few entries:
 //   Claude Code:  ~/.claude/projects/<project>/<session>.jsonl
 //   TRAE CLI:     ~/.trae/cli/sessions/<yyyy>/<mm>/<dd>/rollout-*.jsonl
+//   Codex CLI:    ~/.codex/sessions/<yyyy>/<mm>/<dd>/rollout-*.jsonl   (same format as TRAE)
 // It only reads the head and tail of files that changed recently. It writes nothing and makes
 // no network requests.
 
@@ -13,6 +14,12 @@ const path = require('path')
 
 const CLAUDE_DIR = path.join(os.homedir(), '.claude', 'projects')
 const TRAE_DIR = path.join(os.homedir(), '.trae', 'cli', 'sessions')
+const CODEX_DIR = path.join(os.homedir(), '.codex', 'sessions')
+// a Claude session waiting on one of these commands is working with that agent
+const HANDOFFS = [
+  ['trae', /\btrae(cli|x)\b/],
+  ['codex', /\bcodex\s+exec\b/],
+]
 const CHUNK = 96 * 1024
 // A tool call that has been pending this long, for a tool that normally returns at once, is
 // most likely sitting on a permission prompt.
@@ -94,14 +101,18 @@ function claudeRow(file, stat) {
   const quiet = now - stat.mtimeMs
   const message = last.message || {}
   let state = 'done'
-  let waitingOnTrae = false
+  let waitingOn = null
   if (last.type === 'user') {
     // a prompt or a tool result was just handed to the model
     state = quiet < STALE_MS ? 'working' : 'done'
   } else if (message.stop_reason === 'tool_use') {
     const calls = (Array.isArray(message.content) ? message.content : []).filter((c) => c.type === 'tool_use')
     const names = calls.map((c) => c.name)
-    waitingOnTrae = calls.some((c) => c.name === 'Bash' && c.input && /\btrae(cli|x)\b/.test(String(c.input.command || '')))
+    for (const c of calls) {
+      if (c.name !== 'Bash' || !c.input) continue
+      const hit = HANDOFFS.find(([, re]) => re.test(String(c.input.command || '')))
+      if (hit) waitingOn = hit[0]
+    }
     if (names.some((n) => ASK_TOOLS.has(n))) state = 'waiting'
     else if (names.some((n) => SLOW_TOOLS.has(n))) state = quiet < 2 * STALE_MS ? 'working' : 'done'
     else state = quiet > PROMPT_AFTER_MS ? (quiet < STALE_MS ? 'blocked' : 'done') : 'working'
@@ -120,11 +131,38 @@ function claudeRow(file, stat) {
     state,
     stateStartedAt: at,
     cwd: cwd ? projectRoot(cwd, file) : null,
-    waitingOnTrae,
+    waitingOn,
+    file,
   }
 }
 
-function traeRow(file, stat) {
+// Claude's sub-agents write their own files beside the session: <session>/subagents/agent-*.
+// A running one is a helper standing at its parent's desk.
+function helpersOf(row) {
+  const dir = path.join(path.dirname(row.file), row.sessionId, 'subagents')
+  let names = []
+  try {
+    names = fs.readdirSync(dir).filter((n) => n.endsWith('.meta.json'))
+  } catch (error) {
+    return []
+  }
+  const out = []
+  for (const name of names) {
+    try {
+      const meta = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'))
+      if (meta.finished) continue
+      const stat = fs.statSync(path.join(dir, name.replace('.meta.json', '.jsonl')))
+      if (Date.now() - stat.mtimeMs > 10 * 60 * 1000) continue
+      out.push({ title: String(meta.description || meta.agentType || 'Sub-agent').slice(0, 60), type: meta.agentType || null })
+    } catch (error) {
+      // no transcript yet, or a half-written meta file
+    }
+  }
+  return out.slice(0, 6)
+}
+
+// TRAE and Codex write the same kind of file.
+const rolloutRow = (agent) => (file, stat) => {
   const head = parseLines(readChunk(file, stat.size, false))
   const meta = head.find((d) => d.type === 'session_meta')
   if (!meta || !meta.payload) return null
@@ -160,10 +198,10 @@ function traeRow(file, stat) {
     }
   }
   return {
-    terminalId: 'trae:' + id,
+    terminalId: agent + ':' + id,
     sessionId: id,
-    agent: 'trae',
-    title: title || 'Trae session ' + String(id).slice(0, 8),
+    agent,
+    title: title || agent.charAt(0).toUpperCase() + agent.slice(1) + ' session ' + String(id).slice(0, 8),
     named: !!title,
     state,
     stateStartedAt: at,
@@ -195,17 +233,22 @@ function recentFiles(dir, since, depth, out) {
   return out
 }
 
-// options: { hours, claudeDir, traeDir, focusFolder } (all optional)
+const traeRow = rolloutRow('trae')
+const codexRow = rolloutRow('codex')
+
+// options: { hours, agents, claudeDir, traeDir, codexDir, focusFolder, settings } (all optional)
 function scan(options) {
   options = options || {}
   const hours = options.hours || 2
   const since = Date.now() - hours * 3600 * 1000
   const rows = []
+  const wanted = options.agents || ['claude', 'trae', 'codex']
   const sources = [
-    [options.claudeDir || CLAUDE_DIR, 1, claudeRow],
-    [options.traeDir || TRAE_DIR, 3, traeRow],
-  ]
-  for (const [dir, depth, make] of sources) {
+    ['claude', options.claudeDir || CLAUDE_DIR, 1, claudeRow],
+    ['trae', options.traeDir || TRAE_DIR, 3, traeRow],
+    ['codex', options.codexDir || CODEX_DIR, 3, codexRow],
+  ].filter(([agent]) => wanted.includes(agent))
+  for (const [, dir, depth, make] of sources) {
     for (const { file, stat } of recentFiles(dir, since, depth, [])) {
       const hit = cache.get(file)
       // states also depend on how long the file has been quiet, so a cached row only lasts a while
@@ -236,17 +279,26 @@ function scan(options) {
     r.task = null
     r.bossKey = null
   }
-  // A Claude session that is waiting on a `traecli` command is working with the TRAE session
-  // that is running in the same folder.
-  for (const boss of rows.filter((r) => r.waitingOnTrae)) {
-    const workers = rows.filter((r) => r.agent === 'trae' && r.ws === boss.ws && r.state === 'working')
+  // A Claude session that is waiting on a `traecli` or `codex exec` command is working with the
+  // session of that agent that is running in the same folder.
+  for (const boss of rows.filter((r) => r.waitingOn)) {
+    const workers = rows.filter((r) => r.agent === boss.waitingOn && r.ws === boss.ws && r.state === 'working')
     workers.sort((a, b) => Math.abs(a.startedAt - boss.stateStartedAt) - Math.abs(b.startedAt - boss.stateStartedAt))
     if (workers[0] && !workers[0].bossKey) {
       workers[0].task = { title: workers[0].title }
       workers[0].bossKey = 't:' + boss.terminalId
     }
   }
-  return { type: 'snapshot', rows, focusProject: options.focusFolder ? path.basename(options.focusFolder) : null }
+  for (const r of rows) {
+    r.helpers = r.agent === 'claude' && r.state === 'working' && r.file ? helpersOf(r) : []
+  }
+  return {
+    type: 'snapshot',
+    // the file path stays on this side
+    rows: rows.map(({ file, ...rest }) => rest),
+    focusProject: options.focusFolder ? path.basename(options.focusFolder) : null,
+    settings: options.settings || {},
+  }
 }
 
-module.exports = { scan, claudeRow, traeRow, projectRoot }
+module.exports = { scan, claudeRow, traeRow, codexRow, projectRoot, helpersOf }

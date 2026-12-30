@@ -12,6 +12,9 @@ const traeDir = path.join(root, 'trae')
 const PROJECT = '/home/dev/shop'
 const projectDir = path.join(claudeDir, PROJECT.replace(/[^a-zA-Z0-9]/g, '-'))
 const traeDay = path.join(traeDir, '2030', '01', '02')
+const codexDir = path.join(root, 'codex')
+const codexDay = path.join(codexDir, '2030', '01', '02')
+fs.mkdirSync(codexDay, { recursive: true })
 fs.mkdirSync(projectDir, { recursive: true })
 fs.mkdirSync(traeDay, { recursive: true })
 
@@ -51,7 +54,22 @@ write(path.join(traeDay, 'rollout-b.jsonl'), [meta('t-done', PROJECT, 600000), t
 write(path.join(traeDay, 'rollout-c.jsonl'), [meta('t-long-done', PROJECT, 3600000), traeUser('Older job'), ev('task_started', 3600000), ev('task_complete', 3000000)], 3000000)
 write(path.join(traeDay, 'rollout-d.jsonl'), [meta('t-elsewhere', '/home/dev/other', 70000), traeUser('Another folder'), ev('task_started', 70000)], 1000)
 
-const snap = scan({ hours: 2, claudeDir, traeDir, focusFolder: PROJECT })
+write(path.join(codexDay, 'rollout-e.jsonl'), [meta('c-working', PROJECT, 40000), traeUser('Review the diff'), ev('task_started', 40000)], 1000)
+claude('s-codex', [titled('Asked Codex'), user(50000), said(45000, 'tool_use', tool('Bash', { command: 'codex exec "review this"' }))], 45000)
+
+// sub-agents of the session that is running a long command
+const subDir = path.join(projectDir, 's-bash', 'subagents')
+fs.mkdirSync(subDir, { recursive: true })
+function helper(id, meta, quietMs) {
+  fs.writeFileSync(path.join(subDir, `agent-${id}.meta.json`), JSON.stringify(meta))
+  write(path.join(subDir, `agent-${id}.jsonl`), [user(1000)], quietMs)
+}
+helper('run', { agentType: 'Explore', description: 'Find the config loader' }, 2000)
+helper('fin', { agentType: 'Explore', description: 'Finished one', finished: true }, 2000)
+helper('old', { agentType: 'Explore', description: 'Abandoned one' }, 20 * 60000)
+fs.writeFileSync(path.join(subDir, 'agent-bad.meta.json'), '{not json')
+
+const snap = scan({ hours: 2, claudeDir, traeDir, codexDir, focusFolder: PROJECT, settings: { chime: true } })
 const by = Object.fromEntries(snap.rows.map((r) => [r.sessionId, r]))
 
 test('focus project is the folder name', () => assert.strictEqual(snap.focusProject, 'shop'))
@@ -96,6 +114,29 @@ test('every row has what the panel needs', () => {
     assert.ok(r.terminalId && r.title && r.project && typeof r.stateStartedAt === 'number', JSON.stringify(r))
     assert.ok(['working', 'blocked', 'waiting', 'done'].includes(r.state))
   }
+})
+
+test('Codex sessions are read like TRAE ones and paired on `codex exec`', () => {
+  assert.strictEqual(by['c-working'].agent, 'codex')
+  assert.strictEqual(by['c-working'].title, 'Review the diff')
+  assert.strictEqual(by['c-working'].bossKey, 't:claude:s-codex')
+  assert.strictEqual(by['t-working'].bossKey, 't:claude:s-trae', 'the TRAE run still belongs to the TRAE coordinator')
+})
+
+test('only the chosen agents are read', () => {
+  const only = scan({ hours: 2, claudeDir, traeDir, codexDir, agents: ['claude'] })
+  assert.ok(only.rows.length > 0 && only.rows.every((r) => r.agent === 'claude'))
+})
+
+test('running sub-agents show as helpers of a working Claude session', () => {
+  assert.deepStrictEqual(by['s-bash'].helpers, [{ title: 'Find the config loader', type: 'Explore' }])
+  assert.deepStrictEqual(by['s-done'].helpers, [])
+  assert.deepStrictEqual(by['t-working'].helpers, [])
+})
+
+test('nothing private leaves the reader: no file paths in rows, settings passed through', () => {
+  for (const r of snap.rows) assert.ok(!('file' in r))
+  assert.deepStrictEqual(snap.settings, { chime: true })
 })
 
 test.after(() => fs.rmSync(root, { recursive: true }))

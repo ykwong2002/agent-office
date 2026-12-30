@@ -41,6 +41,40 @@
           "default": 2,
           "minimum": 0.25,
           "description": "Show sessions that changed in the last this many hours."
+        },
+        "agentOffice.agents": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "claude",
+              "trae",
+              "codex"
+            ]
+          },
+          "default": [
+            "claude",
+            "trae",
+            "codex"
+          ],
+          "description": "Which agents' session files to read."
+        },
+        "agentOffice.chime": {
+          "type": "boolean",
+          "default": false,
+          "description": "Play a short chime when an agent starts needing you."
+        },
+        "agentOffice.idleAwayMinutes": {
+          "type": "number",
+          "default": 240,
+          "minimum": 5,
+          "description": "An agent idle for longer than this leaves the office. It stays in the list."
+        },
+        "agentOffice.sleepMinutes": {
+          "type": "number",
+          "default": 10,
+          "minimum": 1,
+          "description": "An idle agent falls asleep after this many minutes."
         }
       }
     }
