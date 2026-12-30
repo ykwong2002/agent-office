@@ -4,7 +4,7 @@ const assert = require('node:assert')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
-const { scan } = require('../vscode/scan.js')
+const { scan, summary, newlyNeeding } = require('../vscode/scan.js')
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-office-'))
 const claudeDir = path.join(root, 'claude')
@@ -137,6 +137,25 @@ test('running sub-agents show as helpers of a working Claude session', () => {
 test('nothing private leaves the reader: no file paths in rows, settings passed through', () => {
   for (const r of snap.rows) assert.ok(!('file' in r))
   assert.deepStrictEqual(snap.settings, { chime: true })
+})
+
+test('status bar summary and new-alert detection', () => {
+  const rows = [
+    { terminalId: 'a', state: 'waiting' },
+    { terminalId: 'b', state: 'blocked' },
+    { terminalId: 'c', state: 'working' },
+    { terminalId: 'd', state: 'done' },
+  ]
+  const sum = summary(rows)
+  assert.deepStrictEqual([sum.needs, sum.working, sum.idle], [2, 1, 1])
+  const seen = new Set()
+  assert.deepStrictEqual(newlyNeeding(seen, rows).map((r) => r.terminalId), ['a', 'b'])
+  assert.deepStrictEqual(newlyNeeding(seen, rows), [], 'no repeat alert while it keeps waiting')
+  rows[0].state = 'working'
+  rows[2].state = 'blocked'
+  assert.deepStrictEqual(newlyNeeding(seen, rows).map((r) => r.terminalId), ['c'])
+  rows[0].state = 'waiting'
+  assert.deepStrictEqual(newlyNeeding(seen, rows).map((r) => r.terminalId), ['a'], 'alerts again after it worked in between')
 })
 
 test.after(() => fs.rmSync(root, { recursive: true }))

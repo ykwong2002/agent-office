@@ -301,4 +301,19 @@ function scan(options) {
   }
 }
 
-module.exports = { scan, claudeRow, traeRow, codexRow, projectRoot, helpersOf }
+// For the status bar and notifications.
+function summary(rows) {
+  const needs = rows.filter((r) => r.state === 'blocked' || r.state === 'waiting')
+  const working = rows.filter((r) => r.state === 'working')
+  return { needs: needs.length, working: working.length, idle: rows.length - needs.length - working.length, needing: needs }
+}
+// Rows that need you now and did not at the last look. `seen` is a Set the caller keeps.
+function newlyNeeding(seen, rows) {
+  const now = new Set(summary(rows).needing.map((r) => r.terminalId))
+  const fresh = rows.filter((r) => now.has(r.terminalId) && !seen.has(r.terminalId))
+  seen.clear()
+  for (const id of now) seen.add(id)
+  return fresh
+}
+
+module.exports = { scan, summary, newlyNeeding, claudeRow, traeRow, codexRow, projectRoot, helpersOf }

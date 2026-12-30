@@ -2,7 +2,7 @@
   "name": "agent-office",
   "displayName": "Agent Office",
   "description": "A pixel office of your coding agents: who is working, who needs you, who is on a break.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "ykwong2002",
   "license": "MIT",
   "repository": {
@@ -16,7 +16,9 @@
     "Other"
   ],
   "main": "./extension.js",
-  "activationEvents": [],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "contributes": {
     "views": {
       "explorer": [
@@ -31,6 +33,10 @@
       {
         "command": "agentOffice.show",
         "title": "Agent Office: Show"
+      },
+      {
+        "command": "agentOffice.next",
+        "title": "Agent Office: Go to the next agent that needs you"
       }
     ],
     "configuration": {
@@ -75,6 +81,22 @@
           "default": 10,
           "minimum": 1,
           "description": "An idle agent falls asleep after this many minutes."
+        },
+        "agentOffice.statusBar": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a counter in the status bar: how many agents need you, or how many are working."
+        },
+        "agentOffice.notify": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show a notification when an agent starts needing you."
+        },
+        "agentOffice.longWaitMinutes": {
+          "type": "number",
+          "default": 5,
+          "minimum": 1,
+          "description": "An agent that has needed you for longer than this turns red."
         }
       }
     }

@@ -1,23 +1,28 @@
-// Agent Office for VS Code: the view. The session-file reader is in scan.js.
+// Agent Office for VS Code: the view, the status bar counter and the alerts.
+// The session-file reader is in scan.js.
 
 const vscode = require('vscode')
 const fs = require('fs')
 const path = require('path')
-const { scan } = require('./scan')
+const { scan, summary, newlyNeeding } = require('./scan')
 
 const POLL_MS = 3000
 
+function config() {
+  return vscode.workspace.getConfiguration('agentOffice')
+}
 function snapshot() {
   const folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0]
-  const config = vscode.workspace.getConfiguration('agentOffice')
+  const c = config()
   return scan({
-    hours: config.get('recentHours', 2),
-    agents: config.get('agents', ['claude', 'trae', 'codex']),
+    hours: c.get('recentHours', 2),
+    agents: c.get('agents', ['claude', 'trae', 'codex']),
     focusFolder: folder ? folder.uri.fsPath : null,
     settings: {
-      chime: config.get('chime', false),
-      idleAwayMinutes: config.get('idleAwayMinutes', 240),
-      sleepMinutes: config.get('sleepMinutes', 10),
+      chime: c.get('chime', false),
+      idleAwayMinutes: c.get('idleAwayMinutes', 240),
+      sleepMinutes: c.get('sleepMinutes', 10),
+      longWaitMinutes: c.get('longWaitMinutes', 5),
     },
   })
 }
@@ -32,9 +37,10 @@ function nonce() {
 class OfficeView {
   constructor(context) {
     this.context = context
-    this.timer = null
+    this.view = null
   }
   resolveWebviewView(view) {
+    this.view = view
     view.webview.options = { enableScripts: true, localResourceRoots: [] }
     const n = nonce()
     const file = path.join(this.context.extensionPath, 'media', 'index.html')
@@ -43,30 +49,77 @@ class OfficeView {
       .readFileSync(file, 'utf8')
       .replace('<meta charset="utf-8" />', '<meta charset="utf-8" />\n    ' + csp)
       .replace(/<script>/g, `<script nonce="${n}">`)
-    const push = () => {
-      if (!view.visible) return
-      try {
-        view.webview.postMessage(snapshot())
-      } catch (error) {
-        // try again on the next tick
-      }
-    }
     view.webview.onDidReceiveMessage((m) => {
-      if (m && m.type === 'ready') push()
+      if (m && m.type === 'ready') this.push(snapshot())
     })
-    view.onDidChangeVisibility(push)
-    this.timer = setInterval(push, POLL_MS)
-    view.onDidDispose(() => clearInterval(this.timer))
-    push()
+    view.onDidChangeVisibility(() => this.push(snapshot()))
+    view.onDidDispose(() => {
+      this.view = null
+    })
+    this.push(snapshot())
+  }
+  push(snap) {
+    if (!this.view || !this.view.visible) return
+    this.view.webview.postMessage(snap)
+  }
+  next() {
+    if (this.view) this.view.webview.postMessage({ type: 'next' })
   }
 }
 
 function activate(context) {
+  const office = new OfficeView(context)
+  const bar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 50)
+  bar.command = 'agentOffice.next'
+  const seen = new Set()
+  let first = true
+
+  const tick = () => {
+    let snap
+    try {
+      snap = snapshot()
+    } catch (error) {
+      return
+    }
+    office.push(snap)
+    // the counter and the alerts cover the folder you have open, or everything if none is open
+    const mine = snap.focusProject ? snap.rows.filter((r) => r.project === snap.focusProject) : snap.rows
+    const sum = summary(mine)
+    if (sum.needs) {
+      bar.text = `$(bell-dot) ${sum.needs} need${sum.needs === 1 ? 's' : ''} you`
+      bar.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground')
+      bar.tooltip = sum.needing.map((r) => r.title).join('\n')
+    } else {
+      bar.text = `$(organization) ${sum.working} working`
+      bar.backgroundColor = undefined
+      bar.tooltip = 'Agent Office'
+    }
+    if (config().get('statusBar', true) && mine.length) bar.show()
+    else bar.hide()
+
+    const fresh = newlyNeeding(seen, mine)
+    if (!first && fresh.length && config().get('notify', false)) {
+      const text = fresh.length === 1 ? `${fresh[0].title} needs you` : `${fresh.length} agents need you`
+      vscode.window.showInformationMessage(text, 'Show office').then((pick) => {
+        if (pick) vscode.commands.executeCommand('agentOffice.next')
+      })
+    }
+    first = false
+  }
+  const timer = setInterval(tick, POLL_MS)
+  tick()
+
   context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider('agentOffice.view', new OfficeView(context), {
+    bar,
+    { dispose: () => clearInterval(timer) },
+    vscode.window.registerWebviewViewProvider('agentOffice.view', office, {
       webviewOptions: { retainContextWhenHidden: true },
     }),
-    vscode.commands.registerCommand('agentOffice.show', () => vscode.commands.executeCommand('agentOffice.view.focus'))
+    vscode.commands.registerCommand('agentOffice.show', () => vscode.commands.executeCommand('agentOffice.view.focus')),
+    vscode.commands.registerCommand('agentOffice.next', async () => {
+      await vscode.commands.executeCommand('agentOffice.view.focus')
+      office.next()
+    })
   )
 }
 function deactivate() {}
