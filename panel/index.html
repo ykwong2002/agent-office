@@ -217,7 +217,7 @@
   <body>
     <div id="wrap">
       <div id="bar">
-        <span><span class="dot" style="background:#f5a524"></span><b id="nNeeds">0</b> need you</span>
+        <span id="needsBox" title="Go to the agent that has waited longest"><span class="dot" style="background:#f5a524"></span><b id="nNeeds">0</b> need you</span>
         <span><span class="dot" style="background:#4cc38a"></span><b id="nWork">0</b> working</span>
         <span><span class="dot" style="background:#8a93a6"></span><b id="nBreak">0</b> on break</span>
       </div>
@@ -266,7 +266,7 @@
 
       var W = 176
       var COLS = 2
-      var settings = { chime: false, idleAwayMinutes: 240, sleepMinutes: 10 }
+      var settings = { chime: false, idleAwayMinutes: 240, sleepMinutes: 10, longWaitMinutes: 5 }
       var awayRows = [] // idle for so long that they went home: in the list, not in the office
       function snapAll() {
         agents.forEach(function (a) {
@@ -1055,8 +1055,9 @@
         var x = Math.round(a.x) + 12
         var y = Math.round(a.y) - 8
         if (kind === 'needs' && Math.floor(tick / 5) % 2 === 0) y -= 1
-        box(x, y, 13, 10, kind === 'needs' ? '#ffd166' : '#ffffff')
-        r(x + 2, y + 9, 3, 1, kind === 'needs' ? '#ffd166' : '#ffffff')
+        var paper = kind === 'needs' ? (isLate(a) ? '#ff8f7a' : '#ffd166') : '#ffffff'
+        box(x, y, 13, 10, paper)
+        r(x + 2, y + 9, 3, 1, paper)
         r(x + 1, y + 10, 3, 1, OUT)
         r(x + 2, y + 11, 1, 1, OUT)
         if (kind === 'needs') {
@@ -1227,6 +1228,33 @@
         })
       }
 
+      function isLate(a) {
+        return needsYou(a) && Date.now() - a.since > settings.longWaitMinutes * 60 * 1000
+      }
+      // the agent that has needed you the longest
+      function nextNeeding() {
+        var best = null
+        agents.forEach(function (a) {
+          if (needsYou(a) && (!best || a.since < best.since)) best = a
+        })
+        return best
+      }
+      var flashKey = null
+      function goNext() {
+        var a = nextNeeding()
+        if (!a) return
+        flashKey = a.key
+        hoverKey = a.key
+        setTimeout(function () {
+          if (flashKey === a.key) {
+            flashKey = null
+            hoverKey = null
+          }
+        }, 4000)
+        renderList()
+        focusAgent(a)
+      }
+
       // ---------- view toggle ----------
 
       var VIEWS = ['both', 'office', 'list']
@@ -1271,6 +1299,7 @@
       }
       var needsYou = L.needsYou
       var hadNeeds = {}
+      document.getElementById('needsBox').addEventListener('click', goNext)
       function renderCounts() {
         var n = 0
         var w = 0
@@ -1290,6 +1319,9 @@
         document.getElementById('nWork').textContent = String(w)
         document.getElementById('nBreak').textContent = String(b)
         document.getElementById('stage').className = n ? 'alert' : ''
+        var box = document.getElementById('needsBox')
+        box.style.cursor = n ? 'pointer' : 'default'
+        box.style.textDecoration = n ? 'underline' : 'none'
         if (ring && soundOn) chime()
       }
 
@@ -1368,6 +1400,11 @@
             focusAgent(a)
           })
           st.textContent = stateText(a) + ' · ' + ago(a.since)
+          if (isLate(a)) {
+            st.style.color = '#ff6b57'
+            st.style.fontWeight = '700'
+          }
+          if (flashKey === a.key) li.className = 'hot'
           li.appendChild(num)
           li.appendChild(name)
           li.appendChild(st)
@@ -1516,6 +1553,10 @@
       } else if (VSC) {
         window.addEventListener('message', function (e) {
           var m = e.data
+          if (m && m.type === 'next') {
+            goNext()
+            return
+          }
           if (!m || m.type !== 'snapshot') return
           lastRows = m.rows || []
           if (m.focusProject) focusedProject = m.focusProject
