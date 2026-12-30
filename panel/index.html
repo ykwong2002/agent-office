@@ -586,8 +586,6 @@
       // ---------- sprites ----------
 
       var OUT = '#2a1d1a'
-      var SHIRTS = { claude: '#d97757', trae: '#2fb573', codex: '#5b8def', gemini: '#8e6bd8', cursor: '#3aa7b8', opencode: '#c9a227' }
-      var FALLBACK = ['#c7577a', '#6c8f3d', '#b06a2c', '#4f77b3', '#8a5fb0', '#3f9c93']
       var HAIRS = ['#2b2118', '#6b4423', '#1c1c24', '#c98a3c', '#e8e2d8', '#a8502c', '#3b2f4a']
       var SKINS = ['#f6d3b3', '#e8b98f', '#c68b5c', '#8d5a3b']
 
@@ -636,13 +634,7 @@
       var kindOf = L.kindOf
       var modelName = L.modelName
       function shirtOf(a) {
-        return SHIRTS[kindOf(a)] || L.pick(FALLBACK, hash(a.key), 0)
-      }
-      // Tiny chest marks, 5 rows high: a pixel hint of each model's logo.
-      var LOGOS = {
-        claude: ['..L..', 'L.L.L', '.LLL.', 'L.L.L', '..L..'],
-        trae: ['LLLLLL', 'L....L', 'L.LL.L', 'L....L', 'LLLLLL'],
-        codex: ['.LLL.', 'L...L', 'L...L', 'L...L', '.LLL.'],
+        return L.styleOf(a).shirt
       }
 
       function r(x, y, w, h, c) {
@@ -698,8 +690,8 @@
         sprite(body, x, y, pal, 16)
         if (pose === 'walk') sprite(LEGS[1 + (Math.floor(tick / 2) % 2)], x, y + 16, pal)
         else if (pose === 'stand') sprite(LEGS[0], x, y + 16, pal)
-        var logo = LOGOS[kindOf(a)]
-        if (logo) sprite(logo, x + (logo[0].length === 6 ? 5 : 6), y + 11, { L: kindOf(a) === 'claude' ? '#fff1e0' : '#ffffff' })
+        var style = L.styleOf(a)
+        if (style.mark) sprite(style.mark, x + 5 + Math.round((6 - style.mark[0].length) / 2), y + 11, { L: style.ink })
         sprite(L.pick(HAIRSTYLES, h, 0), x, y, pal)
         if (pose === 'stand') {
           // a cup of coffee

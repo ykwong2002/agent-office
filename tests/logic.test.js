@@ -129,3 +129,24 @@ test('time and number text', () => {
   assert.strictEqual(L.compact(22400), '22k')
   assert.strictEqual(L.compact(3400000), '3.4M')
 })
+
+test('every agent type has a look, and the same type always looks the same', () => {
+  const kinds = ['claude', 'codebuddy', 'codex', 'qoder', 'qwen-code', 'gemini', 'antigravity', 'opencode', 'pi', 'droid', 'grok', 'devin', 'copilot', 'cursor', 'kimi', 'kiro', 'hermes', 'trae', 'some-new-agent']
+  for (const kind of kinds) {
+    const one = L.styleOf({ key: 'a', kind, title: '' })
+    const two = L.styleOf({ key: 'completely-different', kind, title: '' })
+    assert.match(one.shirt, /^#[0-9a-f]{6}$/, kind)
+    assert.deepStrictEqual(one, two, kind + ' looks the same for two agents')
+    assert.ok(one.mark && one.mark.length === 5, kind + ' has a 5-row mark')
+    const width = one.mark[0].length
+    assert.ok(width >= 3 && width <= 6 && one.mark.every((r) => r.length === width), kind + ' mark is a rectangle that fits the chest')
+  }
+  assert.notStrictEqual(L.styleOf({ kind: 'claude' }).shirt, L.styleOf({ kind: 'trae' }).shirt)
+  assert.deepStrictEqual(L.styleOf({ kind: 'hermes' }).mark, L.letterMark('h'))
+})
+
+test('an agent of unknown type still gets a shirt, and no mark', () => {
+  const st = L.styleOf({ key: 'x1', kind: null, title: 'mystery' })
+  assert.match(st.shirt, /^#[0-9a-f]{6}$/)
+  assert.strictEqual(st.mark, null)
+})

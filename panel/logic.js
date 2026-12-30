@@ -3,7 +3,42 @@
 ;(function (root) {
   'use strict'
 
-  var KNOWN_KINDS = ['claude', 'trae', 'codex', 'gemini', 'cursor', 'opencode']
+  // One look per agent type: shirt colour and a 5-row chest mark ('L' = a lit pixel). The marks
+  // are small hints, not the real logos. Types without an entry get a colour picked from their
+  // name and the first letter of the name as the mark.
+  var AGENT_STYLES = {
+    claude: { shirt: '#d97757', ink: '#fff1e0', mark: ['..L..', 'L.L.L', '.LLL.', 'L.L.L', '..L..'] },
+    trae: { shirt: '#2fb573', mark: ['LLLLLL', 'L....L', 'L.LL.L', 'L....L', 'LLLLLL'] },
+    codex: { shirt: '#5b8def', mark: ['.LLL.', 'L...L', 'L...L', 'L...L', '.LLL.'] },
+    gemini: { shirt: '#8e6bd8', mark: ['..L..', '.LLL.', 'LLLLL', '.LLL.', '..L..'] },
+    cursor: { shirt: '#3aa7b8', mark: ['L....', 'LLL..', 'LLLLL', 'LLL..', 'L....'] },
+    copilot: { shirt: '#6e7681', mark: ['LL.LL', 'LL.LL', '.....', 'L...L', '.LLL.'] },
+    opencode: { shirt: '#c9a227' },
+    'qwen-code': { shirt: '#7c5cff' },
+    kimi: { shirt: '#1f8a70' },
+    droid: { shirt: '#e2703a' },
+    grok: { shirt: '#4a4a55' },
+    devin: { shirt: '#2f6fed' },
+    kiro: { shirt: '#9046cf' },
+    antigravity: { shirt: '#d1495b' },
+  }
+  var KNOWN_KINDS = Object.keys(AGENT_STYLES)
+  var FALLBACK_SHIRTS = ['#c7577a', '#6c8f3d', '#b06a2c', '#4f77b3', '#8a5fb0', '#3f9c93', '#a35d8f', '#5f7d2e']
+  var LETTERS = {
+    A: '010101111101101', B: '110101110101110', C: '011100100100011', D: '110101101101110', E: '111100110100111',
+    F: '111100110100100', G: '011100101101011', H: '101101111101101', I: '111010010010111', J: '001001001101010',
+    K: '101101110101101', L: '100100100100111', M: '101111111101101', N: '111101101101101', O: '010101101101010',
+    P: '110101110100100', Q: '010101101111011', R: '110101110101101', S: '011100010001110', T: '111010010010010',
+    U: '101101101101111', V: '101101101101010', W: '101101111111101', X: '101101010101101', Y: '101101010010010',
+    Z: '111001010100111',
+  }
+  function letterMark(ch) {
+    var bits = LETTERS[String(ch || '').toUpperCase()]
+    if (!bits) return null
+    var rows = []
+    for (var r = 0; r < 5; r++) rows.push(bits.slice(r * 3, r * 3 + 3).replace(/1/g, 'L').replace(/0/g, '.'))
+    return rows
+  }
 
   // A stable, always non-negative number from a string. Callers pick list entries with it, so
   // they must use `>>>` (not `>>`) when shifting, or a large value turns negative.
@@ -23,6 +58,17 @@
       for (var i = 0; i < KNOWN_KINDS.length; i++) if (t.indexOf(KNOWN_KINDS[i]) >= 0) k = KNOWN_KINDS[i]
     }
     return k
+  }
+  // { kind, shirt, ink, mark } for an agent. Same type, same look, in every office.
+  function styleOf(a) {
+    var k = kindOf(a)
+    var st = AGENT_STYLES[k] || {}
+    return {
+      kind: k,
+      shirt: st.shirt || (k ? pick(FALLBACK_SHIRTS, hash(k), 0) : pick(FALLBACK_SHIRTS, hash(a.key || ''), 0)),
+      ink: st.ink || '#ffffff',
+      mark: st.mark || letterMark(k.charAt(0)),
+    }
   }
   function modelName(a) {
     var k = kindOf(a)
@@ -211,6 +257,9 @@
 
   var api = {
     KNOWN_KINDS: KNOWN_KINDS,
+    AGENT_STYLES: AGENT_STYLES,
+    styleOf: styleOf,
+    letterMark: letterMark,
     hash: hash,
     pick: pick,
     kindOf: kindOf,
