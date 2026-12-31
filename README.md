@@ -20,7 +20,12 @@ A pixel office for [Orca](https://github.com/stablyai/orca). Each coding agent o
 - **Needs you**: a yellow "!" bubble, and the office border pulses orange. It turns red after five minutes. An optional chime can play. Click the "need you" count to jump to the one that has waited longest.
 - **Alerts with the office closed** (Orca and VS Code): a status bar counter, and an optional desktop notification (off until you turn it on in settings). Press the counter, or run "Agent Office: Go to the next agent that needs you", to jump to the one that has waited longest.
 - **Idle**: goes to the break room. After 10 minutes it falls asleep.
-- **Working together**: an agent that handed a task to another agent sits beside it on a coloured rug, with a note travelling between the two desks. The coordinator stays at its desk and reads "Waiting on #2" while its worker is busy.
+- **Working together**: a team gathers at one desk. The agent that handed out the task sits; its workers stand at the two sides of the desk, and they take turns talking. The coordinator reads "Waiting on #2" while its worker is busy.
+- **Finished, not read**: an agent that finished while you were away holds up a ticked page, and the top strip counts "to read". In Orca this follows Orca's own unread mark for the workspace. In VS Code it means "finished while this window was not in front"; click the agent to clear it.
+- **Long run**: an agent that has worked for more than 30 minutes without stopping gets a clock mark, so you can check it is still on track.
+- **Repeating one call** (VS Code, Claude): four identical tool calls in a row get a loop mark.
+- **Same file** (VS Code, Claude): two agents that changed the same file in the last 15 minutes both get a red mark, and the list names the file.
+- **Tokens and context**: Orca shows how many sessions you used today and the tokens in them. VS Code shows the size of each Claude session's context; set `agentOffice.contextWindow` to your model's window to get a bar that turns amber and red as it fills.
 - **Model**: shirt colour and a small chest mark for each agent type (orange Claude, green Trae, blue Codex, purple Gemini and so on).
 - **Sub-agents** (VS Code): Claude's running sub-agents stand beside its desk as small helpers.
 - **Gone home**: an agent idle for more than four hours leaves the office and stays in the list.
@@ -76,6 +81,10 @@ It makes no network requests, reads no files, and never types into a terminal.
 - Who handed a task to whom is inferred. Orca says an agent was handed a task, but not by whom. The coordinator is picked as an agent in the same workspace with no task of its own.
 - Agent states are the four Orca reports: working, blocked, waiting, done.
 - Above about 10 agents in one project the office is taller than the sidebar.
+- Orca marks a whole workspace as unread, not one agent, so the page goes to the agent in it that finished last.
+- The long-run clock in VS Code counts from your last prompt. A message you send in the middle of a turn restarts it.
+- The session files do not say how large the model's context window is, so the context bar needs the setting.
+- The loop mark, the same-file warning and the context size are read from Claude Code's session files; TRAE and Codex sessions do not get them yet.
 
 ## Develop
 
@@ -87,7 +96,7 @@ node --test tests/*.test.js   # unit tests
 ./tests/render.sh             # draws every demo scene into tests/out/
 ```
 
-Open `panel/index.html` in a browser to see it on demo data. Add scene flags after `#`, joined by `-`: `still`, `all`, `needs`, `team3`, `many14`.
+Open `panel/index.html` in a browser to see it on demo data. Add scene flags after `#`, joined by `-`: `still`, `all`, `needs`, `flags`, `team3`, `many14`.
 
 All art is drawn in code in `panel/index.html`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the layout and commit rules.
 

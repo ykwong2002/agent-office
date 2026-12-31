@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 (31 Dec 2026)
+
+- A team now gathers at one desk: the coordinator sits and its workers stand at the sides. The rug, the border and the dotted line between two desks are gone.
+- "Finished, not read": a ticked page over an agent whose result you have not looked at, and a "to read" count.
+- Long-run clock after 30 minutes of work without a stop (a setting in both hosts).
+- VS Code, Claude sessions: a loop mark for four identical tool calls in a row; a same-file warning when two agents changed one file in the last 15 minutes; context size per session, with a bar once `agentOffice.contextWindow` is set.
+- Orca: sessions used today and the tokens in them, under the list.
+- Fix: the "All projects" button was cut short by an old width rule.
+
 ## 0.4.1 (31 Dec 2026)
 
 - Orca: a status bar counter, an optional desktop notification and a "go to the next agent that needs you" command, as in VS Code. Three settings under the plugin in Orca's Settings.
