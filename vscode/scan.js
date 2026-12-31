@@ -21,19 +21,70 @@ const HANDOFFS = [
   ['codex', /\bcodex\s+exec\b/],
 ]
 const CHUNK = 96 * 1024
+// how far back to look, once, for the prompt that started a long turn
+const LOOKBACK = 2 * 1024 * 1024
 // A tool call that has been pending this long, for a tool that normally returns at once, is
 // most likely sitting on a permission prompt.
 const PROMPT_AFTER_MS = 25 * 1000
 const STALE_MS = 30 * 60 * 1000
 const SLOW_TOOLS = new Set(['Bash', 'Agent', 'Task', 'Workflow', 'WebFetch', 'WebSearch'])
 const ASK_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode'])
+const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+// two agents that changed the same file within this time get a warning
+const CLASH_MS = 15 * 60 * 1000
+// this many identical tool calls in a row looks like a loop
+const LOOP_CALLS = 4
+
+// A prompt the person typed, not a tool result handed back to the model.
+function isPrompt(d) {
+  if (d.type !== 'user' || d.isSidechain || d.isMeta) return false
+  const c = d.message && d.message.content
+  if (typeof c === 'string') return true
+  return Array.isArray(c) && c.some((x) => x.type === 'text') && !c.some((x) => x.type === 'tool_result')
+}
+// What the tail of a Claude session says beyond its state: when the turn began, how full the
+// context is, whether it repeats one call, and which files it changed lately.
+function claudeExtras(tail, now) {
+  const mine = tail.filter((d) => !d.isSidechain && (d.type === 'assistant' || d.type === 'user'))
+  let turnStart = null
+  let from = 0
+  for (let i = mine.length - 1; i >= 0; i--) {
+    if (isPrompt(mine[i])) {
+      turnStart = ms(mine[i].timestamp)
+      from = i
+      break
+    }
+  }
+  const sawPrompt = turnStart !== null
+  // the prompt is further back than the part that was read: the turn is at least this old
+  if (turnStart === null && mine.length) turnStart = ms(mine[0].timestamp)
+  let context = null
+  const calls = []
+  const edits = {}
+  for (let i = 0; i < mine.length; i++) {
+    const d = mine[i]
+    if (d.type !== 'assistant' || !d.message) continue
+    const u = d.message.usage
+    if (u) context = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0)
+    for (const c of Array.isArray(d.message.content) ? d.message.content : []) {
+      if (c.type !== 'tool_use') continue
+      if (i >= from) calls.push(c.name + ' ' + JSON.stringify(c.input || {}))
+      const at = ms(d.timestamp)
+      const file = c.input && (c.input.file_path || c.input.notebook_path)
+      if (EDIT_TOOLS.has(c.name) && file && at && now - at < CLASH_MS) edits[file] = at
+    }
+  }
+  const last = calls.slice(-LOOP_CALLS)
+  const loop = last.length === LOOP_CALLS && last.every((c) => c === last[0])
+  return { turnStart, sawPrompt, context, loop, edits: Object.keys(edits) }
+}
 
 const cache = new Map() // file -> { mtimeMs, row }
 
-function readChunk(file, size, fromEnd) {
+function readChunk(file, size, fromEnd, max) {
   const fd = fs.openSync(file, 'r')
   try {
-    const len = Math.min(CHUNK, size)
+    const len = Math.min(max || CHUNK, size)
     const buf = Buffer.alloc(len)
     fs.readSync(fd, buf, 0, len, fromEnd ? size - len : 0)
     return buf.toString('utf8')
@@ -122,6 +173,23 @@ function claudeRow(file, stat) {
     // still streaming, or cut off
     state = quiet < 2 * 60 * 1000 ? 'working' : 'done'
   }
+  const extras = claudeExtras(tail, now)
+  if (state === 'working' && !extras.sawPrompt) {
+    // A long turn pushes its prompt out of the part that is read. Keep the start found earlier;
+    // the first time, look further back once.
+    const prev = cache.get(file)
+    if (prev && prev.row && prev.row.workingSince) extras.turnStart = Math.min(prev.row.workingSince, extras.turnStart || Infinity)
+    else {
+      const far = parseLines(readChunk(file, stat.size, true, LOOKBACK))
+      for (let i = far.length - 1; i >= 0; i--) {
+        if (isPrompt(far[i])) {
+          extras.turnStart = ms(far[i].timestamp) || extras.turnStart
+          break
+        }
+        if (i === 0) extras.turnStart = ms(far[i].timestamp) || extras.turnStart
+      }
+    }
+  }
   return {
     terminalId: 'claude:' + id,
     sessionId: id,
@@ -133,6 +201,10 @@ function claudeRow(file, stat) {
     cwd: cwd ? projectRoot(cwd, file) : null,
     waitingOn,
     file,
+    workingSince: state === 'working' ? extras.turnStart || at : null,
+    context: extras.context || null,
+    loop: state === 'working' && extras.loop,
+    edits: extras.edits,
   }
 }
 
@@ -292,10 +364,29 @@ function scan(options) {
   for (const r of rows) {
     r.helpers = r.agent === 'claude' && r.state === 'working' && r.file ? helpersOf(r) : []
   }
+  // Two agents that changed the same file in the last 15 minutes: one may overwrite the other.
+  for (const r of rows) r.clash = null
+  for (let i = 0; i < rows.length; i++) {
+    for (let j = i + 1; j < rows.length; j++) {
+      const a = rows[i]
+      const b = rows[j]
+      const shared = (a.edits || []).filter((f) => (b.edits || []).includes(f))
+      if (!shared.length) continue
+      const name = path.basename(shared[0])
+      if (!a.clash) a.clash = { file: name, withKey: 't:' + b.terminalId, more: shared.length - 1 }
+      if (!b.clash) b.clash = { file: name, withKey: 't:' + a.terminalId, more: shared.length - 1 }
+    }
+  }
+  // The session files do not say how large the model's window is, so the bar is only drawn
+  // when the person has set it. A session already past that size must be on the large window.
+  const windowSize = options.contextWindow || 0
+  for (const r of rows) {
+    r.contextMax = r.context && windowSize ? (r.context > windowSize ? Math.max(1000000, windowSize) : windowSize) : null
+  }
   return {
     type: 'snapshot',
-    // the file path stays on this side
-    rows: rows.map(({ file, ...rest }) => rest),
+    // file paths stay on this side: only the name of a shared file goes to the page
+    rows: rows.map(({ file, edits, ...rest }) => rest),
     focusProject: options.focusFolder ? path.basename(options.focusFolder) : null,
     settings: options.settings || {},
   }
@@ -315,5 +406,21 @@ function newlyNeeding(seen, rows) {
   for (const id of now) seen.add(id)
   return fresh
 }
+// "Finished, not read yet": an agent that finished while you were not looking at this window.
+// `memory` is a Map the caller keeps. The mark stays until markRead, or until it works again.
+function trackUnread(memory, rows, focused) {
+  for (const r of rows) {
+    const prev = memory.get(r.terminalId)
+    let unread = prev ? prev.unread : false
+    if (r.state !== 'done') unread = false
+    else if (prev && prev.state !== 'done' && !focused) unread = true
+    memory.set(r.terminalId, { state: r.state, unread })
+    r.unread = unread
+  }
+  return rows
+}
+function markRead(memory, id) {
+  for (const [key, value] of memory) if (!id || key === id) value.unread = false
+}
 
-module.exports = { scan, summary, newlyNeeding, claudeRow, traeRow, codexRow, projectRoot, helpersOf }
+module.exports = { scan, summary, newlyNeeding, trackUnread, markRead, claudeExtras, claudeRow, traeRow, codexRow, projectRoot, helpersOf }

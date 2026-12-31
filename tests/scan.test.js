@@ -4,7 +4,7 @@ const assert = require('node:assert')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
-const { scan, summary, newlyNeeding } = require('../vscode/scan.js')
+const { scan, summary, newlyNeeding, trackUnread, markRead } = require('../vscode/scan.js')
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-office-'))
 const claudeDir = path.join(root, 'claude')
@@ -156,6 +156,60 @@ test('status bar summary and new-alert detection', () => {
   assert.deepStrictEqual(newlyNeeding(seen, rows).map((r) => r.terminalId), ['c'])
   rows[0].state = 'waiting'
   assert.deepStrictEqual(newlyNeeding(seen, rows).map((r) => r.terminalId), ['a'], 'alerts again after it worked in between')
+})
+
+test('long runs, loops, context and same-file warnings', () => {
+  const result = (agoMs) => ({ type: 'user', isSidechain: false, cwd: PROJECT, timestamp: iso(agoMs), message: { role: 'user', content: [{ type: 'tool_result', content: 'ok' }] } })
+  const withUsage = (line, input, cached) => {
+    line.message.usage = { input_tokens: input, cache_read_input_tokens: cached, cache_creation_input_tokens: 0, output_tokens: 5 }
+    return line
+  }
+  const edit = (agoMs, file) => said(agoMs, 'tool_use', tool('Edit', { file_path: file }))
+  // a turn that began 50 minutes ago and has made tool calls since
+  claude('x-long', [titled('Long turn'), user(50 * 60000), withUsage(edit(40 * 60000, PROJECT + '/src/old.js'), 1000, 59000), result(39 * 60000), edit(5000, PROJECT + '/src/cart.js'), result(1000)], 1000)
+  // the same call four times in a row
+  const same = () => said(8000, 'tool_use', tool('Bash', { command: 'npm test' }))
+  claude('x-loop', [titled('Stuck in a loop'), user(60000), same(), result(7000), same(), result(6000), same(), result(5000), same(), result(900)], 900)
+  // another session that also changed cart.js, and is now waiting for you
+  claude('x-other', [titled('Other editor'), user(90000), withUsage(edit(60000, PROJECT + '/src/cart.js'), 500, 250000), result(50000), said(40000, 'tool_use', tool('AskUserQuestion'))], 40000)
+
+  assert.strictEqual(scan({ hours: 2, claudeDir, traeDir, codexDir }).rows.find((r) => r.title === 'Long turn').contextMax, null, 'no bar until the window size is set')
+  const snap = scan({ hours: 2, claudeDir, traeDir, codexDir, contextWindow: 200000 })
+  const row = (title) => snap.rows.find((r) => r.title === title)
+  const long = row('Long turn')
+  assert.strictEqual(long.state, 'working')
+  assert.ok(Math.abs(Date.now() - long.workingSince - 50 * 60000) < 5000, 'counts from the prompt, not the last tool call')
+  assert.strictEqual(long.context, 60000)
+  assert.strictEqual(long.contextMax, 200000)
+  assert.strictEqual(long.loop, false)
+  assert.strictEqual(row('Stuck in a loop').loop, true)
+  const other = row('Other editor')
+  assert.strictEqual(other.contextMax, 1000000, 'past the usual window means the large one')
+  assert.deepStrictEqual([long.clash.file, long.clash.withKey], ['cart.js', 't:' + other.terminalId])
+  assert.strictEqual(other.clash.withKey, 't:' + long.terminalId)
+  assert.strictEqual(row('Stuck in a loop').clash, null)
+  assert.ok(!JSON.stringify(snap.rows).includes('/src/'), 'only the file name leaves the reader, never the path')
+  for (const id of ['x-long', 'x-loop', 'x-other']) fs.rmSync(path.join(projectDir, id + '.jsonl'))
+})
+
+test('finished, not read yet', () => {
+  const memory = new Map()
+  const rows = [{ terminalId: 'a', state: 'working' }, { terminalId: 'b', state: 'done' }]
+  trackUnread(memory, rows, false)
+  assert.deepStrictEqual(rows.map((r) => r.unread), [false, false], 'already finished when first seen is not news')
+  rows[0].state = 'done'
+  trackUnread(memory, rows, false)
+  assert.strictEqual(rows[0].unread, true, 'finished while you were away')
+  trackUnread(memory, rows, true)
+  assert.strictEqual(rows[0].unread, true, 'stays until you read it')
+  markRead(memory, 'a')
+  trackUnread(memory, rows, false)
+  assert.strictEqual(rows[0].unread, false)
+  rows[0].state = 'working'
+  trackUnread(memory, rows, true)
+  rows[0].state = 'done'
+  trackUnread(memory, rows, true)
+  assert.strictEqual(rows[0].unread, false, 'finished in front of you is not unread')
 })
 
 test.after(() => fs.rmSync(root, { recursive: true }))

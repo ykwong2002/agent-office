@@ -4,25 +4,34 @@
 const vscode = require('vscode')
 const fs = require('fs')
 const path = require('path')
-const { scan, summary, newlyNeeding } = require('./scan')
+const { scan, summary, newlyNeeding, trackUnread, markRead } = require('./scan')
 
 const POLL_MS = 3000
 
 function config() {
   return vscode.workspace.getConfiguration('agentOffice')
 }
+const unreadMemory = new Map()
 function snapshot() {
+  const snap = rawSnapshot()
+  // an agent that finishes while this window is not in front is "finished, not read"
+  trackUnread(unreadMemory, snap.rows, vscode.window.state.focused)
+  return snap
+}
+function rawSnapshot() {
   const folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0]
   const c = config()
   return scan({
     hours: c.get('recentHours', 2),
     agents: c.get('agents', ['claude', 'trae', 'codex']),
     focusFolder: folder ? folder.uri.fsPath : null,
+    contextWindow: c.get('contextWindow', 0),
     settings: {
       chime: c.get('chime', false),
       idleAwayMinutes: c.get('idleAwayMinutes', 240),
       sleepMinutes: c.get('sleepMinutes', 10),
       longWaitMinutes: c.get('longWaitMinutes', 5),
+      longRunMinutes: c.get('longRunMinutes', 30),
     },
   })
 }
@@ -51,6 +60,7 @@ class OfficeView {
       .replace(/<script>/g, `<script nonce="${n}">`)
     view.webview.onDidReceiveMessage((m) => {
       if (m && m.type === 'ready') this.push(snapshot())
+      if (m && m.type === 'read') markRead(unreadMemory, m.id)
     })
     view.onDidChangeVisibility(() => this.push(snapshot()))
     view.onDidDispose(() => {
@@ -85,12 +95,13 @@ function activate(context) {
     // the counter and the alerts cover the folder you have open, or everything if none is open
     const mine = snap.focusProject ? snap.rows.filter((r) => r.project === snap.focusProject) : snap.rows
     const sum = summary(mine)
+    const toRead = mine.filter((r) => r.unread).length
     if (sum.needs) {
       bar.text = `$(bell-dot) ${sum.needs} need${sum.needs === 1 ? 's' : ''} you`
       bar.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground')
       bar.tooltip = sum.needing.map((r) => r.title).join('\n')
     } else {
-      bar.text = `$(organization) ${sum.working} working`
+      bar.text = `$(organization) ${sum.working} working` + (toRead ? ` · ${toRead} to read` : '')
       bar.backgroundColor = undefined
       bar.tooltip = 'Agent Office'
     }
