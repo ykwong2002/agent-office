@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "agent-office",
   "name": "Agent Office",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "A pixel office in the sidebar: each agent is a worker at a desk, on a break, or asking for you.",
   "engines": {
     "orca": ">=1.4.259"
@@ -16,6 +16,51 @@
         "title": "Agent Office",
         "icon": "puzzle",
         "entry": "panel/index.html"
+      }
+    ],
+    "commands": [
+      {
+        "id": "office.next",
+        "title": "Agent Office: Go to the next agent that needs you"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "office",
+        "text": "Agents",
+        "icon": "agent",
+        "tooltip": "Agent Office",
+        "command": "office.next"
+      }
+    ],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      }
+    ],
+    "settings": [
+      {
+        "key": "statusBar",
+        "title": "Status bar counter",
+        "description": "Show how many agents need you, or how many are working, in the status bar.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "notify",
+        "title": "Notify when an agent needs you",
+        "description": "Show a desktop notification when an agent starts needing you.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "longWaitMinutes",
+        "title": "Long wait (minutes)",
+        "description": "An agent that has needed you for longer than this turns red.",
+        "type": "integer",
+        "default": 5,
+        "minimum": 1,
+        "maximum": 240
       }
     ]
   },
@@ -31,6 +76,12 @@
     },
     {
       "kind": "workspace:write"
+    },
+    {
+      "kind": "notifications:show"
+    },
+    {
+      "kind": "settings:own"
     }
   ],
   "main": "worker.mjs"
