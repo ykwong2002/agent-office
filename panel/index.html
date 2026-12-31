@@ -59,6 +59,8 @@
         display: flex;
         gap: 6px;
         align-items: center;
+        flex-wrap: wrap;
+        row-gap: 4px;
         margin: 0 2px 6px;
       }
       #row2 .grow {
@@ -74,6 +76,9 @@
         white-space: nowrap;
       }
       #scope button {
+        max-width: 150px;
+        overflow: hidden;
+        text-overflow: ellipsis;
         font: inherit;
         font-size: 11px;
         color: inherit;
@@ -467,11 +472,13 @@
           scopeEl.appendChild(b)
         }
         chip('current', focusedProject || 'This project')
-        chip('all', 'All projects', elsewhere && scope === 'current' ? elsewhere + ' need you' : '')
+        var warnAll = elsewhere && scope === 'current'
+        chip('all', warnAll ? 'All' : 'All projects', warnAll ? elsewhere + (elsewhere === 1 ? ' needs you' : ' need you') : '')
       }
       async function refreshViaWorker() {
         var snap = await orca.plugin.request('office.snapshot', {}, { timeoutMs: 20000 })
         sessionInfo = snap.sessions || {}
+        if (snap.settings) for (var sk2 in snap.settings) settings[sk2] = snap.settings[sk2]
         var rows = []
         ;(snap.workspaces || []).forEach(function (w) {
           ;(w.agents || []).forEach(function (r) {
