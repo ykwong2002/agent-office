@@ -6,7 +6,7 @@
 // No file access, no network, no terminal input.
 
 const POLL_MS = 10000
-const DEFAULTS = { notify: false, statusBar: true, longWaitMinutes: 5 }
+const DEFAULTS = { notify: false, statusBar: true, longWaitMinutes: 5, longRunMinutes: 30 }
 
 function message(error) {
   return (error && error.code ? error.code + ': ' : '') + (error && error.message ? error.message : String(error))
@@ -65,13 +65,13 @@ export default function activate(orca) {
       } catch (error) {
         // names fall back to the session history
       }
-      out.workspaces.push({ id: w.id, name: w.name, project: w.project || null, agents, terminals })
+      out.workspaces.push({ id: w.id, name: w.name, project: w.project || null, unread: !!(w.status && w.status.unread), agents, terminals })
     }
 
     try {
       const res = await call('agent.listSessions', { limit: 200 })
       for (const s of res.sessions || []) {
-        out.sessions[s.sessionId] = { title: s.title, messages: s.messageCount, tokens: s.totalTokens }
+        out.sessions[s.sessionId] = { title: s.title, messages: s.messageCount, tokens: s.totalTokens, updated: s.updatedAt || 0 }
       }
     } catch (error) {
       out.errors.push('agent.listSessions ' + message(error))
