@@ -18,7 +18,7 @@ A pixel office for [Orca](https://github.com/stablyai/orca). Each coding agent o
 
 - **Working**: sits at a desk with a typing bubble and a green light on the laptop.
 - **Needs you**: a yellow "!" bubble, and the office border pulses orange. It turns red after five minutes. An optional chime can play. Click the "need you" count to jump to the one that has waited longest.
-- **Alerts with the office closed** (VS Code): a status bar counter, and an optional notification.
+- **Alerts with the office closed** (Orca and VS Code): a status bar counter, and an optional desktop notification (off until you turn it on in settings). Press the counter, or run "Agent Office: Go to the next agent that needs you", to jump to the one that has waited longest.
 - **Idle**: goes to the break room. After 10 minutes it falls asleep.
 - **Working together**: an agent that handed a task to another agent sits beside it on a coloured rug, with a note travelling between the two desks. The coordinator stays at its desk and reads "Waiting on #2" while its worker is busy.
 - **Model**: shirt colour and a small chest mark for each agent type (orange Claude, green Trae, blue Codex, purple Gemini and so on).
@@ -60,10 +60,14 @@ States are worked out from the last entries of each file, so they are less exact
 
 | Access | Why |
 |---|---|
-| Runs its own code (`worker.mjs`, about 70 lines) | Orca only gives session names and other workspaces to a plugin worker |
+| Runs its own code (`worker.mjs`, about 200 lines) | Orca only gives session names and other workspaces to a plugin worker |
 | Read workspaces, terminals and agent status | To draw the office |
 | Read the session history list | Session titles and message/token counts. Never the conversation |
 | Open workspaces and focus terminals | Click a character to jump to it. Orca bundles this with rename and hide; the code only calls focus and open |
+| Show desktop notifications | Only when you turn on "Notify when an agent needs you" |
+| Read and change its own settings | The three settings under the plugin in Orca's Settings. The code only reads them |
+
+The worker stays running while the plugin is enabled, so the status bar counter is right with the panel closed. It looks at the agent list every ten seconds and when an agent changes state. `tests/worker.test.js` checks that it calls nothing outside this table.
 
 It makes no network requests, reads no files, and never types into a terminal.
 

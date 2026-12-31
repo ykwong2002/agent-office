@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1 (31 Dec 2026)
+
+- Orca: a status bar counter, an optional desktop notification and a "go to the next agent that needs you" command, as in VS Code. Three settings under the plugin in Orca's Settings.
+- Orca asks for two more kinds of access: show notifications, and its own settings. Updating needs a new approval.
+- Tests for the Orca worker.
+- Fix: the "need you" warning on the "All projects" button was cut off in a narrow panel.
+
 ## 0.4.0 (30 Dec 2026)
 
 - VS Code: a status bar counter ("2 need you", or how many are working) that works with the office closed.

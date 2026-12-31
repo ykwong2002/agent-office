@@ -2,7 +2,7 @@
   "name": "agent-office",
   "displayName": "Agent Office",
   "description": "A pixel office of your coding agents: who is working, who needs you, who is on a break.",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "publisher": "ykwong2002",
   "license": "MIT",
   "repository": {
