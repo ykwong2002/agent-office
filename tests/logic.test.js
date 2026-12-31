@@ -52,13 +52,13 @@ test('a coordinator stays at its desk while its worker is busy', () => {
   const worker = agent('w', { kind: 'trae', task: 'x', state: 'working' })
   const { links } = L.layout([boss, worker], 'A', 2, NOW)
   assert.strictEqual(L.onBreak(links, boss), false)
-  assert.strictEqual(L.rank(links, boss), 2)
+  assert.strictEqual(L.rank(links, boss), 3)
   worker.state = 'done'
   assert.strictEqual(L.onBreak(links, boss), true)
   assert.strictEqual(L.onBreak(links, worker), true)
 })
 
-test('desks: the focused project first, a team keeps its own row, no desk is shared', () => {
+test('desks: the focused project first, a team gathers at one desk', () => {
   const a = [
     agent('solo-b', { project: 'B', ws: 'w2' }),
     agent('boss', { project: 'A' }),
@@ -66,29 +66,27 @@ test('desks: the focused project first, a team keeps its own row, no desk is sha
     agent('worker', { project: 'A', kind: 'trae', task: 'x' }),
     agent('solo-a2', { project: 'A' }),
   ]
-  const { groups, links } = L.layout(a, 'A', 2, NOW)
+  const { groups } = L.layout(a, 'A', 2, NOW)
   assert.deepStrictEqual(groups.map((g) => g.name), ['A', 'B'])
-  const desk = Object.fromEntries(a.map((x) => [x.key, x.desk]))
-  assert.deepStrictEqual([desk.boss, desk.worker], [0, 1])
-  assert.deepStrictEqual([links[0].row0, links[0].rowsN], [0, 1])
-  assert.deepStrictEqual([desk['solo-a'], desk['solo-a2']], [2, 3])
-  assert.strictEqual(desk['solo-b'], 4) // project B starts on a new row
+  const by = Object.fromEntries(a.map((x) => [x.key, x]))
+  assert.deepStrictEqual([by.boss.desk, by.worker.desk], [0, 0], 'the worker stands at the coordinator\'s desk')
+  assert.deepStrictEqual([by.boss.side, by.worker.side], [null, 0])
+  assert.deepStrictEqual([by['solo-a'].desk, by['solo-a2'].desk], [1, 2])
+  assert.strictEqual(by['solo-b'].desk, 4) // project B starts on a new row
   assert.strictEqual(groups[1].row0, 2)
-  assert.strictEqual(new Set(Object.values(desk)).size, a.length)
+  // nobody shares a place: a desk and a side together are unique
+  assert.strictEqual(new Set(a.map((x) => x.desk + ':' + x.side)).size, a.length)
 })
 
-test('a team of three with two desks per row takes two full rows', () => {
-  const a = [agent('boss'), agent('w1', { kind: 'trae', task: 'x' }), agent('w2', { kind: 'trae', task: 'y' }), agent('solo')]
-  const { links } = L.layout(a, 'A', 2, NOW)
-  assert.strictEqual(links[0].rowsN, 2)
-  assert.strictEqual(a[3].desk, 4)
-})
-
-test('three desks per row', () => {
-  const a = [agent('boss'), agent('w1', { kind: 'trae', task: 'x' }), agent('solo')]
-  const { links } = L.layout(a, 'A', 3, NOW)
-  assert.strictEqual(links[0].rowsN, 1)
-  assert.strictEqual(a[2].desk, 3)
+test('a big team: two workers per desk, the rest at the next desk', () => {
+  const a = [agent('boss'), agent('w1', { kind: 'trae', task: 'x' }), agent('w2', { kind: 'trae', task: 'y' }), agent('w3', { kind: 'trae', task: 'z' }), agent('solo')]
+  L.layout(a, 'A', 3, NOW)
+  assert.deepStrictEqual(a.map((x) => [x.desk, x.side]), [[0, null], [0, 0], [0, 1], [1, 0], [2, null]])
+  // a worker that stops being one gets its own desk back
+  a[1].task = null
+  L.layout(a, 'A', 3, NOW)
+  assert.strictEqual(a[1].side, null)
+  assert.strictEqual(new Set(a.map((x) => x.desk + ':' + x.side)).size, a.length)
 })
 
 test('ranking and counts', () => {
@@ -96,8 +94,8 @@ test('ranking and counts', () => {
   const blocked = agent('k', { state: 'blocked' })
   const working = agent('w')
   const idle = agent('i', { state: 'done' })
-  assert.deepStrictEqual([needs, blocked, working, idle].map((x) => L.rank([], x)), [0, 0, 1, 3])
-  assert.deepStrictEqual(L.counts([], [needs, blocked, working, idle]), { needs: 2, working: 1, idle: 1 })
+  assert.deepStrictEqual([needs, blocked, working, idle].map((x) => L.rank([], x)), [0, 0, 2, 4])
+  assert.deepStrictEqual(L.counts([], [needs, blocked, working, idle]), { needs: 2, working: 1, idle: 1, unread: 0 })
 })
 
 test('break-room places: the lowest free one', () => {
@@ -149,4 +147,29 @@ test('an agent of unknown type still gets a shirt, and no mark', () => {
   const st = L.styleOf({ key: 'x1', kind: null, title: 'mystery' })
   assert.match(st.shirt, /^#[0-9a-f]{6}$/)
   assert.strictEqual(st.mark, null)
+})
+
+test('to read, long runs, context and tokens', () => {
+  const now = 1000 * 60 * 60 * 5
+  const unread = { state: 'done', unread: true }
+  const working = { state: 'working', unread: true, since: now - 40 * 60000 }
+  assert.strictEqual(L.toRead(unread), true)
+  assert.strictEqual(L.toRead(working), false, 'only a finished agent can be unread')
+  assert.strictEqual(L.rank([], unread), 1, 'after needs you, before working')
+  assert.deepStrictEqual(L.counts([], [unread, working, { state: 'done' }]), { needs: 0, working: 1, idle: 1, unread: 1 })
+
+  assert.strictEqual(L.longRun(working, 30, now), true)
+  assert.strictEqual(L.longRun(working, 60, now), false)
+  assert.strictEqual(L.longRun({ state: 'working', since: now - 1000, runSince: now - 50 * 60000 }, 30, now), true, 'counts from the start of the turn')
+  assert.strictEqual(L.longRun({ state: 'done', since: 0 }, 30, now), false)
+
+  const rows = [{ state: 'done', stateStartedAt: 5, id: 'a' }, { state: 'done', stateStartedAt: 9, id: 'b' }, { state: 'working', stateStartedAt: 20, id: 'c' }]
+  assert.strictEqual(L.latestDone(rows).id, 'b')
+  assert.strictEqual(L.latestDone([rows[2]]), null)
+
+  assert.strictEqual(L.contextShare({}), null)
+  assert.strictEqual(L.contextShare({ context: 50000 }), null, 'no share without a known window')
+  assert.strictEqual(L.contextShare({ context: 50000, contextMax: 200000 }), 0.25)
+  assert.strictEqual(L.contextShare({ context: 500000, contextMax: 1000000 }), 0.5)
+  assert.deepStrictEqual(L.tokensSince({ a: { tokens: 10, updated: 100 }, b: { tokens: 5, updated: 50 }, c: { tokens: 7, updated: 200 } }, 100), { sessions: 2, tokens: 17 })
 })

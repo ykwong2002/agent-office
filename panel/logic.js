@@ -104,9 +104,9 @@
   }
 
   // Works out who works with whom and gives every agent a desk number.
-  // Returns { links: [{ boss, workers, row0, rowsN }], groups: [{ name, row0 }] }.
-  // Each project gets its own block of desks. Inside it a team sits together and keeps its own
-  // row(s); everyone else fills the desks after.
+  // Returns { links: [{ boss, workers }], groups: [{ name, row0 }] }.
+  // Each project gets its own block of desks. Inside it each team gathers at one desk (see
+  // below); everyone else fills the desks after. A worker has `side` set, everyone else null.
   function layout(agents, focusedProject, cols, now) {
     now = now || Date.now()
     var local = agents.filter(function (a) {
@@ -138,6 +138,10 @@
 
     var d = 0
     var placed = {}
+    agents.forEach(function (a) {
+      a.side = null
+      a.tagLine = 0
+    })
     var names = []
     agents.forEach(function (a) {
       if (names.indexOf(a.project || '') < 0) names.push(a.project || '')
@@ -152,16 +156,19 @@
     names.forEach(function (name) {
       pad()
       groups.push({ name: name, row0: d / cols })
+      // A team gathers at the coordinator's desk: the coordinator sits, the workers stand at
+      // its two sides. A third and fourth worker stand at the next desk, and so on.
       links.forEach(function (t) {
         if ((t.boss.project || '') !== name) return
-        pad()
-        t.row0 = d / cols
-        ;[t.boss].concat(t.workers).forEach(function (m) {
-          m.desk = d++
+        t.boss.desk = d++
+        placed[t.boss.key] = true
+        t.workers.forEach(function (m, i) {
+          if (i >= 2 && i % 2 === 0) d++
+          m.desk = i < 2 ? t.boss.desk : d - 1
+          m.side = i % 2 // 0 = right of the desk, 1 = left
+          m.tagLine = i < 2 ? i + 1 : i % 2
           placed[m.key] = true
         })
-        pad()
-        t.rowsN = d / cols - t.row0
       })
       agents.forEach(function (a) {
         if ((a.project || '') === name && !placed[a.key]) {
@@ -193,18 +200,53 @@
   // Order of the list under the office: who needs you first.
   function rank(links, a) {
     if (needsYou(a)) return 0
-    if (a.state === 'working') return 1
-    if (busyWorkers(links, a).length) return 2
-    return 3
+    if (toRead(a) && !busyWorkers(links, a).length) return 1
+    if (a.state === 'working') return 2
+    if (busyWorkers(links, a).length) return 3
+    return 4
   }
   function counts(links, agents) {
-    var c = { needs: 0, working: 0, idle: 0 }
+    var c = { needs: 0, working: 0, idle: 0, unread: 0 }
     agents.forEach(function (a) {
       if (needsYou(a)) c.needs++
       else if (a.state === 'working' || busyWorkers(links, a).length) c.working++
+      else if (toRead(a)) c.unread++
       else c.idle++
     })
     return c
+  }
+  // Finished, and you have not looked at the result yet.
+  function toRead(a) {
+    return !!a.unread && a.state === 'done'
+  }
+  // Working for a long time without stopping: worth a look.
+  function longRun(a, minutes, now) {
+    return a.state === 'working' && (now || Date.now()) - (a.runSince || a.since) > minutes * 60000
+  }
+  // Orca marks a whole workspace as unread, not one agent: the agent that finished last gets the mark.
+  function latestDone(rows) {
+    var best = null
+    rows.forEach(function (r) {
+      if (r.state === 'done' && (!best || (r.stateStartedAt || 0) > (best.stateStartedAt || 0))) best = r
+    })
+    return best
+  }
+  // How full the agent's context is, 0 to 1, or null when the size of its window is not known.
+  function contextShare(a) {
+    if (!a.context || !a.contextMax) return null
+    return Math.min(1, a.context / a.contextMax)
+  }
+  // Tokens of the sessions used since `since` (whole sessions, not only the part after it).
+  function tokensSince(sessions, since) {
+    var out = { sessions: 0, tokens: 0 }
+    for (var id in sessions) {
+      var x = sessions[id]
+      if (x && x.updated >= since) {
+        out.sessions++
+        out.tokens += x.tokens || 0
+      }
+    }
+    return out
   }
 
   // The lowest break-room place nobody holds.
@@ -272,6 +314,11 @@
     onBreak: onBreak,
     rank: rank,
     counts: counts,
+    toRead: toRead,
+    longRun: longRun,
+    latestDone: latestDone,
+    contextShare: contextShare,
+    tokensSince: tokensSince,
     freeSpot: freeSpot,
     planPath: planPath,
     ago: ago,
